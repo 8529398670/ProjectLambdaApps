@@ -161,7 +161,7 @@ body {
 }
 
 .face .face-tick {
-	color: var(--host-second);
+	color: var(--host-second-ink);
 }
 
 .face-title {

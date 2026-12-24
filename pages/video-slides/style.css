@@ -65,7 +65,7 @@ main p {
 }
 
 #drop.is-over {
-	border-color: var(--host-accent);
+	border-color: var(--host-link);
 	background: var(--host-surface);
 }
 
@@ -157,7 +157,7 @@ progress {
 
 .row-button:focus-visible,
 .slide-card:focus-visible {
-	outline: 2px solid var(--host-accent);
+	outline: 2px solid var(--host-link);
 	outline-offset: -2px;
 }
 
