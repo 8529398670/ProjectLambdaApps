@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Slides from videos</title>
+		<link rel="stylesheet" href="/_host/lib/host.css">
+		<link rel="stylesheet" href="style.css">
+		<script src="/_host/lib/host.js"></script>
+		<script type="module" src="app.js"></script>
+	</head>
+	<body>
+		<div id="message" class="alert alert-danger" role="alert" hidden>
+			<span id="message-text"></span>
+			<button id="message-again" class="btn btn-sm btn-primary" type="button" data-i18n="message.try_again"></button>
+		</div>
+		<input id="choose" type="file" accept="video/*,.mkv" hidden>
+
+		<main id="list" hidden>
+			<h1 data-i18n="title"></h1>
+			<div id="drop">
+				<p data-i18n="list.hint"></p>
+				<button id="list-add" class="btn btn-primary" type="button" data-i18n="list.add"></button>
+			</div>
+			<div id="list-videos" class="card" hidden></div>
+			<p id="list-empty" data-i18n="list.empty"></p>
+		</main>
+
+		<main id="video" hidden>
+			<button id="video-back" class="btn back" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="video.back"></span></button>
+			<div id="video-there">
+				<h1 id="video-title"></h1>
+				<div id="video-state" role="status">
+					<p id="video-state-text"></p>
+					<progress id="video-progress" max="100" hidden></progress>
+				</div>
+				<p id="video-failed" class="alert alert-danger" role="alert" hidden></p>
+				<div class="buttons">
+					<button id="video-choose" class="btn btn-primary" type="button" data-i18n="video.choose" hidden></button>
+					<button id="video-find" class="btn btn-primary" type="button" data-i18n="video.find" hidden></button>
+				</div>
+				<div id="video-slides"></div>
+				<button id="video-delete" class="btn btn-outline-danger" type="button" data-i18n="video.delete"></button>
+			</div>
+			<p id="video-missing" data-i18n="video.missing" hidden></p>
+		</main>
+
+		<main id="slide" hidden>
+			<div class="buttons">
+				<button id="slide-back" class="btn back" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="slide.back"></span></button>
+				<button id="slide-before" class="btn btn-outline-secondary" type="button"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
+				<button id="slide-after" class="btn btn-outline-secondary" type="button"><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+				<button id="slide-save" class="btn btn-primary" type="button" data-i18n="slide.save"></button>
+			</div>
+			<h1 id="slide-title"></h1>
+			<img id="slide-picture" alt="">
+		</main>
+
+		<template id="row">
+			<button class="row-button" type="button">
+				<span class="row-title"></span>
+				<span class="row-state"></span>
+			</button>
+		</template>
+		<template id="card">
+			<button class="slide-card" type="button">
+				<img alt="">
+				<span></span>
+			</button>
+		</template>
+	</body>
+</html>

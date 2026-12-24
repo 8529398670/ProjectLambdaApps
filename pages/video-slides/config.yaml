@@ -1,0 +1,3 @@
+collections:
+  videos: write
+lambdas: [lambdas/find-slides]

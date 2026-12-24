@@ -1,0 +1,84 @@
+"""Makes the video of a lecture whose slides are known: some fade in, on some the points come one
+by one, and the speaker moves in a corner all the time.
+
+  python3 tests/lecture.py <file> [seconds] [slides] [height]"""
+
+import json
+import subprocess
+import sys
+
+import numpy as np
+
+RATE = 10
+FADE = 1.0
+
+
+def texts( random , shape , top , lines , scale ):
+	"""Gives where the ink of some lines is, line by line. What is written looks like words."""
+	height , width = shape
+	for number in range( lines ):
+		line = np.zeros( shape , dtype=bool )
+		size = 12 * scale
+		y = top + number * 2 * size
+		letters = random.random( ( 6 , int( random.integers( 50 , 90 ) ) ) ) < 0.4
+		letters[ : , random.random( letters.shape[ 1 ] ) < 0.2 ] = False
+		ink = np.kron( letters , np.ones( ( 2 * scale , 5 * scale ) , dtype=bool ) )[ : , : width - 120 * scale ]
+		line[ y : y + ink.shape[ 0 ] , 40 * scale : 40 * scale + ink.shape[ 1 ] ] = ink[ : height - y ]
+		yield line
+
+
+def make( path , length=3600 , count=40 , height=360 ):
+	"""Writes the video, and gives when each slide came."""
+	random = np.random.default_rng( 7 )
+	scale , width = height // 360 , height * 16 // 9
+	shape = ( height , width )
+	# No two slides are as long, and none is short.
+	parts = random.uniform( 0.6 , 1.4 , count )
+	starts = np.round( np.concatenate( [ [ 0 ] , np.cumsum( parts )[ :-1 ] / parts.sum() * length ] ) , 1 )
+	ends = [ *starts[ 1: ] , length ]
+	command = [ "ffmpeg" , "-y" , "-nostdin" , "-v" , "error" , "-f" , "rawvideo" , "-pix_fmt" , "gray" ]
+	command += [ "-s" , f"{width}x{height}" , "-r" , str( RATE ) , "-i" , "/dev/stdin" , "-c:v" , "libx264" ]
+	command += [ "-preset" , "ultrafast" , "-crf" , "28" , "-pix_fmt" , "yuv420p" , "-g" , "100" , path ]
+	with subprocess.Popen( command , stdin=subprocess.PIPE ) as process:
+		before = np.zeros( shape , dtype=np.uint8 )
+		for number , ( start , end ) in enumerate( zip( starts , ends ) ):
+			paper = int( random.integers( 200 , 250 ) )
+			slide = np.full( shape , paper , dtype=np.uint8 )
+			slide[ : 40 * scale ] = int( random.integers( 20 , 120 ) )
+			# A picture beside the text, which is somewhere else on each slide.
+			x , y = int( random.integers( 40 , 380 ) ) * scale , int( random.integers( 60 , 180 ) ) * scale
+			slide[ y : y + 90 * scale , x : x + 160 * scale ] = int( random.integers( 60 , 180 ) )
+			lines = list( texts( random , shape , 60 * scale , 7 , scale ) )
+			comes_in_points , fades = number % 3 == 1 , number % 4 == 2
+			frames = round( ( end - start ) * RATE )
+			for frame in range( frames ):
+				if comes_in_points and lines and frame == round( frames * ( 8 - len( lines ) ) / 10 ) or not comes_in_points and frame == 0:
+					for line in lines[ :1 ] if comes_in_points else lines:
+						slide[ line ] = 30
+					lines = lines[ 1: ] if comes_in_points else []
+				picture = slide.copy()
+				if fades and number and frame < FADE * RATE:
+					part = ( frame + 1 ) / ( FADE * RATE )
+					picture = ( before * ( 1 - part ) + slide * part ).astype( np.uint8 )
+				speaker( picture , start + frame / RATE , scale )
+				process.stdin.write( picture.tobytes() )
+			before = slide
+	if process.returncode != 0:
+		raise SystemExit( "ffmpeg could not write the video" )
+	return [ float( start ) for start in starts ]
+
+
+def speaker( picture , at , scale ):
+	"""Draws somebody who moves, in the lower right corner."""
+	height , width = picture.shape
+	tall , wide = 80 * scale , 110 * scale
+	corner = picture[ height - tall : , width - wide : ]
+	corner[ : ] = 90
+	x = int( wide / 2 + 20 * scale * np.sin( at * 2 ) + 8 * scale * np.sin( at * 5.3 ) )
+	y = int( 14 * scale + 4 * scale * np.sin( at * 3.1 ) )
+	corner[ y : , x - 16 * scale : x + 16 * scale ] = 170
+	corner[ y : y + 22 * scale , x - 9 * scale : x + 9 * scale ] = 215
+
+
+if __name__ == "__main__":
+	print( json.dumps( make( sys.argv[ 1 ] , *( int( one ) for one in sys.argv[ 2: ] ) ) ) )

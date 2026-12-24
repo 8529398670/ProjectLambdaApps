@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Finds the slides in the video of a doc, and saves a picture of each with the doc.
+
+After each part of the video it saves where it is, so that it goes on from there if the host was
+stopped in between."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+import slides
+import video
+from host import Failure , Host
+
+# How much of a video is looked through at once, in seconds, and how many at the same time.
+PART = 120
+WORKERS = 3
+
+# The largest note that the host keeps, with some room.
+LONGEST_NOTE = 60_000
+
+# How much of the whole each step takes.
+LOADING , LOOKING = 0.1 , 0.85
+
+
+class Cancelled( Exception ):
+	"""Nobody wants the slides any more."""
+
+
+class Run:
+	"""What the page sees of this, and what is there after a restart."""
+
+	def __init__( self , host , job ):
+		self.host , self.told = host , 0.0
+		note = ( job or {} ).get( "note" ) or {}
+		# The changes in each part that is done, how often something moved, and the pictures.
+		self.parts = { int( number ): part for number , part in note.get( "parts" , {} ).items() }
+		self.moved = np.array( note.get( "moved" , np.zeros( ( slides.CELLS , slides.CELLS ) , dtype=int ) ) )
+		self.count = note.get( "count" , 0 )
+		self.tried , self.found = note.get( "tried" , 0 ) , note.get( "found" , [] )
+
+	def tell( self , done , text ):
+		now = time.monotonic()
+		if now - self.told < 1:
+			return
+		self.told = now
+		self.host.send( "run.progress" , { "done": round( done , 3 ) , "text": text } )
+		if self.host.send( "run.cancelled" , {} )[ "cancelled" ]:
+			raise Cancelled
+
+	def save( self ):
+		note = {
+			"parts": self.parts , "moved": self.moved.tolist() , "count": self.count ,
+			"tried": self.tried , "found": self.found ,
+		}
+		# Without the newest one, it goes on from the one before.
+		if len( json.dumps( note ) ) < LONGEST_NOTE:
+			self.host.send( "run.save" , { "note": note } )
+
+
+def load( run , name , path ):
+	room = shutil.disk_usage( os.path.dirname( path ) ).free
+
+	def on_part( done , size ):
+		if size > room:
+			raise Failure( 400 , "too_large" , "The video is too large." )
+		run.tell( LOADING * done / size , "loading" )
+
+	run.host.read_file( name , path , on_part )
+
+
+def look( run , path , length ):
+	"""Looks for changes in every part that is not done yet."""
+	starts = range( 0 , max( 1 , int( length ) ) , PART )
+	left = [ number for number in range( len( starts ) ) if number not in run.parts ]
+	# The last part has what is left of a second too.
+	ends = [ *starts[ 1: ] , length ]
+	with ThreadPoolExecutor( WORKERS ) as pool:
+		for number , found in zip( left , pool.map( lambda one: slides.changes_in( path , starts[ one ] , ends[ one ] ) , left ) ):
+			changes , moved , count = found
+			run.parts[ number ] = changes
+			run.moved += moved
+			run.count += count
+			run.save()
+			try:
+				run.tell( LOADING + ( LOOKING - LOADING ) * len( run.parts ) / len( starts ) , "looking" )
+			except Cancelled:
+				pool.shutdown( cancel_futures=True )
+				raise
+	return [ at for number in sorted( run.parts ) for at in run.parts[ number ] ]
+
+
+def take( run , path , planned , doc , folder ):
+	"""Saves a picture of each slide that differs from the one before."""
+	def grab( one ):
+		number , ( _ , at ) = one
+		picture = os.path.join( folder , f"{number}.jpg" )
+		return picture , video.grab( path , at , picture )
+
+	last = None
+	if run.found:
+		# Its picture was taken before the restart.
+		last = video.grab( path , run.found[ -1 ][ "taken" ] , os.path.join( folder , "last.jpg" ) )
+	left = list( enumerate( planned ) )[ run.tried: ]
+	with ThreadPoolExecutor( WORKERS ) as pool:
+		for ( number , ( start , at ) ) , ( picture , got ) in zip( left , pool.map( grab , left ) ):
+			if got and not ( last and slides.is_same( last[ 1 ] , got[ 1 ] , run.moved , run.count ) ):
+				( width , height ) , _ = last = got
+				about = { "collection": "videos" , "doc": doc , "name": f"{number + 1}.jpg" , "type": "image/jpeg" }
+				name = run.host.write_file( picture , about )
+				run.host.write_file( f"{picture}.small.jpg" , about | { "copy_of": name , "copy": "small" } )
+				run.found.append( { "at": start , "taken": at , "file": name , "width": width , "height": height } )
+			for name in ( picture , f"{picture}.small.jpg" ):
+				if os.path.exists( name ):
+					os.remove( name )
+			run.tried = number + 1
+			run.save()
+			run.tell( LOOKING + ( 1 - LOOKING ) * run.tried / len( planned ) , "saving" )
+
+
+def find( host , job , doc , folder ):
+	about = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+	name = about.get( "file" )
+	if not isinstance( name , str ):
+		raise Failure( 400 , "no_video" , "This entry has no video." )
+	run = Run( host , job )
+	# Pictures from a run that was given up belong to nothing.
+	known = { name , *( one[ "file" ] for one in run.found ) }
+	for file in host.send( "files.list" , { "collection": "videos" , "doc": doc } )[ "items" ]:
+		if file[ "id" ] not in known:
+			host.send( "files.delete" , { "file": file[ "id" ] } )
+
+	path = os.path.join( folder , "video" )
+	load( run , name , path )
+	try:
+		length = video.length_of( path )
+	except video.NotAVideo:
+		raise Failure( 400 , "not_a_video" , "This file is not a video that can be read." ) from None
+	planned = slides.plan( look( run , path , length ) , length )
+	take( run , path , planned , doc , folder )
+	fields = { "slides": run.found , "length": round( length , 1 ) }
+	host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": fields } )
+	return { "slides": len( run.found ) }
+
+
+def try_it( folder ):
+	"""Looks for the slides of a small video that it makes, to see that everything is there."""
+	path = os.path.join( folder , "video.mp4" )
+	source = "color=white:s=320x180:d=8,drawbox=c=black:t=fill:w=160:enable='gte(t,4)'"
+	command = [ "ffmpeg" , *video.QUIET , "-f" , "lavfi" , "-i" , source , "-c:v" , "mpeg4" , path ]
+	subprocess.run( command , check=True )
+	length = video.length_of( path )
+	return { "slides": len( slides.plan( slides.changes_in( path , 0 , length )[ 0 ] , length ) ) }
+
+
+def main():
+	call = json.load( sys.stdin )
+	given , context = call[ "input" ] , call[ "context" ]
+	# On a machine for development there is no such disk.
+	scratch = "/scratch" if os.path.isdir( "/scratch" ) else None
+	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
+		try:
+			if "video" in given:
+				answer = { "result": find( Host( context ) , context.get( "job" ) , given[ "video" ] , folder ) }
+			else:
+				answer = { "result": try_it( folder ) }
+		except Failure as failure:
+			answer = { "error": failure.error }
+		except Cancelled:
+			answer = { "result": { "slides": 0 } }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

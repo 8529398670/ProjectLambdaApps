@@ -1,0 +1,8 @@
+collections:
+  videos: write
+jobs_only: true
+memory: 2GB
+cpu: 3
+scratch: 6GB
+max_run: 1h
+health: {}

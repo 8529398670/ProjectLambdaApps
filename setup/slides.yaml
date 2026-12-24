@@ -1,0 +1,6 @@
+name: Slides
+slug: slides
+icon: film
+description: A picture of every slide in the video of a lecture
+pages:
+  /: apps/pages/video-slides

@@ -23,4 +23,5 @@ fi
 "$host/scripts/format.py" --check "$here"
 "$host/scripts/run.sh" check "$here" --run
 python3 tests/sort_list.py
+python3 tests/find_slides.py
 browser
