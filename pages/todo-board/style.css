@@ -131,6 +131,7 @@ body {
 
 .face {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-start;
 	margin-bottom: 0.5rem;
 	background: var(--host-surface);
@@ -172,6 +173,14 @@ body {
 	overflow-wrap: anywhere;
 }
 
+/* A very long title would fill the board. The panel shows all of it. */
+.face-title span {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 6;
+	overflow: hidden;
+}
+
 .face.is-done .face-title {
 	color: var(--host-muted);
 	text-decoration: line-through;
@@ -185,6 +194,27 @@ body {
 	user-select: none;
 	-webkit-user-select: none;
 	-webkit-touch-callout: none;
+}
+
+.face .face-handle {
+	color: var(--host-muted);
+}
+
+/* A card that was not saved says so, and can be sent again. */
+.face.is-lost {
+	border-style: dashed;
+	border-color: var(--host-danger);
+}
+
+.face .face-retry {
+	flex: 1 0 100%;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-height: 2.75rem;
+	padding: 0 0.75rem;
+	color: var(--host-danger);
+	text-align: left;
 }
 
 .face.is-place {
@@ -233,6 +263,11 @@ body {
 
 #panel-card .form-check {
 	margin: 1rem 0;
+}
+
+#panel-note-failed {
+	margin: 0.25rem 0 0;
+	color: var(--host-danger);
 }
 
 /* Message */

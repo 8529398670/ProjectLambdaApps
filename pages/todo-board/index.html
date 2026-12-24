@@ -50,8 +50,9 @@
 		<template id="card-template">
 			<article class="face">
 				<button class="face-tick" type="button"><i class="bi"></i></button>
-				<button class="face-title" type="button"></button>
-				<span class="face-handle"><i class="bi bi-grip-vertical"></i></span>
+				<button class="face-title" type="button"><span></span></button>
+				<button class="face-handle" type="button"><i class="bi bi-grip-vertical" aria-hidden="true"></i></button>
+				<button class="face-retry" type="button" hidden><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><span></span></button>
 			</article>
 		</template>
 
@@ -65,6 +66,7 @@
 				<textarea id="panel-title" class="form-control" rows="1" maxlength="1000" autocomplete="off" enterkeyhint="done"></textarea>
 				<label for="panel-note" data-i18n="panel.note"></label>
 				<textarea id="panel-note" class="form-control" rows="6"></textarea>
+				<p id="panel-note-failed" role="alert" hidden data-i18n="panel.note_failed"></p>
 				<label for="panel-list" data-i18n="panel.list"></label>
 				<select id="panel-list" class="form-select"></select>
 				<div class="form-check">

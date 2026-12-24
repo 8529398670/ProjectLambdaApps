@@ -35,6 +35,7 @@ function hideMessage() {
 }
 
 byId( "message-again" ).addEventListener( "click" , () => { hideMessage(); again(); } );
+byId( "message-close" ).addEventListener( "click" , hideMessage );
 
 // What happens to each video now
 
@@ -323,18 +324,29 @@ byId( "video-find" ).addEventListener( "click" , () => {
 	find( open );
 } );
 
-byId( "video-delete" ).addEventListener( "click" , async () => {
-	const id = open;
-	const texts = { yes: host.text( "video.delete_yes" ) , no: host.text( "video.delete_no" ) };
-	if ( !await host.ask( host.text( "video.delete_question" ) , texts ) ) return;
+async function remove( id ) {
 	try {
 		const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id } , limit: 1 } );
 		if ( [ "waiting" , "running" ].includes( last?.state ) ) await host.cancel( last.id );
-		await host.docs.delete( "videos" , id );
-		await go( "/" , { back: true } );
+		try {
+			await host.docs.delete( "videos" , id );
+		} catch ( error ) {
+			// An earlier try may have worked, and only its answer was lost.
+			if ( error.code !== "not_found" ) throw error;
+		}
+		if ( host.view === `/video/${id}` ) await go( "/" , { back: true } );
+		else await show();
 	} catch {
-		tell( "message.not_deleted" );
+		tell( "message.not_deleted" , () => remove( id ) );
 	}
+}
+
+byId( "video-delete" ).addEventListener( "click" , async () => {
+	const id = open;
+	const texts = { yes: host.text( "video.delete_yes" ) , no: host.text( "video.delete_no" ) };
+	const isYes = await host.ask( host.text( "video.delete_question" ) , texts );
+	// The answer can come after the person went somewhere else, and is not about that.
+	if ( isYes && host.view === `/video/${id}` ) await remove( id );
 } );
 
 // One slide
@@ -378,6 +390,7 @@ byId( "slide-save" ).addEventListener( "click" , async () => {
 } );
 
 await host.ready;
+byId( "message-close" ).setAttribute( "aria-label" , host.text( "message.close" ) );
 byId( "slide-before" ).setAttribute( "aria-label" , host.text( "slide.before" ) );
 byId( "slide-after" ).setAttribute( "aria-label" , host.text( "slide.after" ) );
 host.on( "view" , show );

@@ -1,6 +1,6 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer. Each test also
 // leaves a picture of every screen in test-results/.
-import { checkOf , LONG , openBoard , SIZES , test } from "./board.js";
+import { breakCalls , checkOf , expect , frameOf , LONG , mendCalls , openBoard , SIZES , test } from "./board.js";
 
 const BOARD = { also: ".face" , column: ".list" , scrolls: ".list-cards" , menu: ".list-sort-menu" };
 
@@ -29,6 +29,36 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "panel" );
 			await frame.locator( "#panel-delete" ).click();
 			await check( "panel-delete" );
+		} );
+	} );
+}
+
+// The states that only appear when something goes wrong or is very long, at the sizes that the
+// app is meant for, with what the finger has to reach.
+for ( const [ name , viewport ] of Object.entries( { phone: { width: 360 , height: 640 } , "phone on its side": { width: 640 , height: 360 } , computer: { width: 1280 , height: 800 } } ) ) {
+	test.describe( `at ${name}` , () => {
+		test.use( { viewport , hasTouch: viewport.width < 1000 , isMobile: ( { browserName } , use ) => use( viewport.width < 1000 && browserName !== "firefox" ) } );
+
+		test( "a long title, a card that is not saved, and a note that is not saved fit" , async ( { owner } , info ) => {
+			const check = checkOf( owner , info , viewport.width < 1000 , BOARD );
+			const { frame , ids } = await openBoard( owner , [ { title: "word ".repeat( 600 ) } , { title: "x".repeat( 3000 ) } , { title: "Milk" } ] );
+			await frame.locator( ".face" ).first().waitFor();
+			await breakCalls( owner , "^docs\\.(put|batch)$" );
+			const field = frame.locator( ".list-add input" ).first();
+			await field.fill( "Bread" );
+			await field.press( "Enter" );
+			await frame.locator( ".face-retry:not([hidden])" ).waitFor();
+			await check( "board" );
+			for ( const target of [ ".face-tick" , ".face-handle" , ".face-retry:not([hidden])" ] ) {
+				const box = await frame.locator( target ).first().boundingBox();
+				expect( Math.min( box.width , box.height ) , target ).toBeGreaterThanOrEqual( 44 );
+			}
+			await owner.goto( `/todo/card/${ids[ 2 ]}` );
+			const again = await frameOf( owner );
+			await again.locator( "#panel-note" ).fill( "A note" );
+			await again.locator( "#panel-note-failed" ).waitFor();
+			await check( "note-not-saved" );
+			await mendCalls( owner );
 		} );
 	} );
 }

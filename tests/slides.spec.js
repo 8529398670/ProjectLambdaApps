@@ -82,3 +82,48 @@ test( "the host stops in the middle" , async ( { owner , host } ) => {
 	await frame.locator( "#video-find" ).click();
 	await expectSlides( frame );
 } );
+
+// A video that was only made as a doc, so that these tests need no lecture.
+async function openVideo( owner ) {
+	const frame = await openSlides( owner );
+	await frame.evaluate( () => host.docs.create( "videos" , { title: "Mine" } ) );
+	await owner.goto( "/slides" );
+	const again = await appFrameOf( owner );
+	await again.locator( ".row-button" ).first().click();
+	await expect( again.locator( "#video-delete" ) ).toBeVisible();
+	return again;
+}
+
+const videos = ( frame ) => frame.evaluate( async () => ( await host.docs.list( "videos" ) ).length );
+
+test( "a video that was not deleted says so, can be closed, and can be tried again" , async ( { owner } ) => {
+	const frame = await openVideo( owner );
+	await breakCalls( owner , "^docs\\.(delete|batch)$" );
+	await frame.locator( "#video-delete" ).click();
+	await owner.locator( "#ask-yes" ).click();
+	await expect( frame.locator( "#message-text" ) ).toHaveText( "The video was not deleted." );
+	await frame.getByRole( "button" , { name: "Close message" } ).click();
+	await expect( frame.locator( "#message" ) ).toBeHidden();
+
+	await frame.locator( "#video-delete" ).click();
+	await owner.locator( "#ask-yes" ).click();
+	await expect( frame.locator( "#message-again" ) ).toBeVisible();
+	await mendCalls( owner );
+	await frame.locator( "#message-again" ).click();
+	await expect( frame.locator( "#list-empty" ) ).toBeVisible();
+	expect( await videos( frame ) ).toBe( 0 );
+} );
+
+test( "an answer that comes after the video was left deletes nothing" , async ( { owner } ) => {
+	const frame = await openVideo( owner );
+	await frame.locator( "#video-delete" ).click();
+	await owner.locator( "#ask" ).waitFor();
+	await owner.goBack();
+	await expect( frame.locator( "#list" ) ).toBeVisible();
+	// The shell may have answered no by itself already.
+	if ( await owner.locator( "#ask-yes" ).isVisible() ) await owner.locator( "#ask-yes" ).click();
+	await expect( owner.locator( "#ask" ) ).toBeHidden();
+	await expect( frame.locator( ".row-button" ) ).toHaveCount( 1 );
+	expect( await videos( frame ) ).toBe( 1 );
+	expect( new URL( owner.url() ).pathname ).toBe( "/slides" );
+} );

@@ -26,6 +26,20 @@ const faces = new Map();
 let open = null;
 // The IDs of the cards that a search found, or null without one.
 let found = null;
+// The cards that were added here and could not be saved, by ID. They stay on the board
+// until they are saved, or the person deletes them.
+const lost = new Map();
+// What was typed in a note and is not saved yet, by card. Nothing that is read from the
+// host may replace it, and it stays until a write of exactly this text went through.
+const typed = new Map();
+// The cards whose note is being written, and those whose last write failed.
+const writing = new Set();
+const unwritten = new Set();
+// How long after the last key a note is saved, and how long before one that failed is
+// tried again.
+const QUIET = 500;
+const AGAIN = 3000;
+let noteTimer = 0;
 
 // Texts of a doc can be missing, because any page or lambda can write one.
 const titleOf = ( card ) => String( card.title ?? "" );
@@ -85,6 +99,12 @@ async function refresh() {
 
 function takeCards( docs ) {
 	cards = new Map( docs.map( ( doc ) => [ doc.id , doc.data ] ) );
+	// A card that is there after all, such as when only the answer was lost, is saved.
+	for ( const [ id , card ] of lost ) {
+		if ( cards.has( id ) ) lost.delete( id );
+		else cards.set( id , card );
+	}
+	for ( const [ id , text ] of typed ) if ( cards.has( id ) ) cards.get( id ).note = text;
 	// One in a list that is not there would be lost from sight.
 	for ( const card of cards.values() ) {
 		if ( !lists.some( ( list ) => list.id === card.list ) ) card.list = lists[ 0 ].id;
@@ -95,18 +115,23 @@ function takeCards( docs ) {
 
 // save writes a change that the board shows already. The changes go one after the
 // other, so that a card is there before it is changed. After one that failed,
-// those waiting behind it are dropped too, because they may build on it.
-function save( write , failed = "message.not_saved" ) {
+// those waiting behind it are dropped too, because they may build on it. undo is called
+// for a change that was not saved, or dropped.
+function save( write , failed = "message.not_saved" , undo = null ) {
 	saving++;
 	changes++;
 	const before = failures;
 	queue = queue.then( async () => {
 		try {
-			if ( failures === before ) await write();
-		} catch {
-			failures++;
-			stale = true;
-			tell( failed );
+			if ( failures !== before ) throw new Error( "dropped" );
+			await write();
+		} catch ( error ) {
+			if ( failures === before ) {
+				failures++;
+				stale = true;
+				tell( failed );
+			}
+			undo?.();
 		}
 		saving--;
 		if ( stale ) refresh();
@@ -128,12 +153,33 @@ function add( list , title ) {
 	const last = cardsIn( list ).at( -1 );
 	const card = { title , note: "" , list , order: last ? orderOf( last.card ) + STEP : STEP , done: false };
 	cards.set( id , card );
+	create( id , card );
+}
+
+// create saves a card that is on the board already. If that fails, the card stays with a
+// button to try again, so that what was typed is not lost.
+function create( id , card ) {
+	lost.delete( id );
 	const data = { ...card };
-	save( () => host.docs.create( "cards" , data , { id } ) );
+	save( async () => {
+		try {
+			await host.docs.create( "cards" , data , { id } );
+		} catch ( error ) {
+			// Only the answer was lost before.
+			if ( error.code !== "id_taken" ) throw error;
+		}
+	} , "message.not_saved" , () => {
+		lost.set( id , card );
+		draw();
+	} );
 }
 
 function remove( id ) {
 	cards.delete( id );
+	typed.delete( id );
+	unwritten.delete( id );
+	// It was never saved, so there is nothing to delete.
+	if ( lost.delete( id ) ) return draw();
 	save( () => host.docs.delete( "cards" , id ) );
 }
 
@@ -286,9 +332,17 @@ function makeList( id , name ) {
 	for ( const button of menu.querySelectorAll( "[data-by]" ) ) {
 		button.addEventListener( "click" , () => {
 			menu.open = false;
+			// The button that was pressed is hidden now.
+			find( "summary" ).focus();
 			sort( id , button.dataset.by );
 		} );
 	}
+	menu.addEventListener( "keydown" , ( event ) => {
+		if ( event.key !== "Escape" || !menu.open ) return;
+		event.stopPropagation();
+		menu.open = false;
+		find( "summary" ).focus();
+	} );
 
 	const field = find( ".list-add input" );
 	field.placeholder = host.text( "list.add" );
@@ -338,7 +392,23 @@ function makeFace( id ) {
 	face.dataset.card = id;
 	face.querySelector( ".face-tick" ).addEventListener( "click" , () => change( id , { done: !cards.get( id ).done } ) );
 	face.querySelector( ".face-title" ).addEventListener( "click" , () => go( `/card/${id}` ) );
+	face.querySelector( ".face-retry span" ).textContent = host.text( "card.retry" );
+	face.querySelector( ".face-retry" ).addEventListener( "click" , () => create( id , cards.get( id ) ) );
+	face.querySelector( ".face-handle" ).addEventListener( "keydown" , ( event ) => step( id , event ) );
 	return face;
+}
+
+// step moves a card by one place in its list with the arrow keys. Drawing it again takes the
+// focus from the handle, so the handle gets it back.
+function step( id , event ) {
+	const by = { ArrowUp: -1 , ArrowDown: 1 }[ event.key ];
+	if ( !by || found || dragging ) return;
+	event.preventDefault();
+	const { list } = cards.get( id );
+	const place = cardsIn( list ).findIndex( ( one ) => one.id === id ) + by;
+	if ( place < 0 || place >= cardsIn( list ).length ) return;
+	move( id , list , place );
+	faces.get( id ).querySelector( ".face-handle" ).focus();
 }
 
 function drawFace( id , card ) {
@@ -347,8 +417,12 @@ function drawFace( id , card ) {
 	const done = Boolean( card.done );
 	const title = titleOf( card );
 	face.classList.toggle( "is-done" , done );
-	face.querySelector( ".face-title" ).textContent = title;
-	face.querySelector( ".face-handle" ).title = host.text( "card.drag" , { title } );
+	face.querySelector( ".face-title span" ).textContent = title;
+	const handle = face.querySelector( ".face-handle" );
+	handle.title = host.text( "card.drag" , { title } );
+	handle.setAttribute( "aria-label" , host.text( "card.drag" , { title } ) );
+	face.classList.toggle( "is-lost" , lost.has( id ) );
+	face.querySelector( ".face-retry" ).hidden = !lost.has( id );
 	const tick = face.querySelector( ".face-tick" );
 	tick.setAttribute( "aria-pressed" , String( done ) );
 	tick.setAttribute( "aria-label" , host.text( "card.tick" , { title } ) );
@@ -396,7 +470,8 @@ function fillPanel() {
 	byId( "panel-missing" ).hidden = Boolean( card );
 	if ( !card ) return;
 	for ( const [ field , value ] of [ [ titleField , titleOf( card ) ] , [ noteField , noteOf( card ) ] ] ) {
-		if ( field === document.activeElement && field.value !== shown.get( field ) ) continue;
+		// What was typed and is not saved is never replaced.
+		if ( field === noteField ? typed.has( open ) : field === document.activeElement && field.value !== shown.get( field ) ) continue;
 		if ( field.value !== value ) field.value = value;
 		// A field can change the text it is given, such as its line ends.
 		shown.set( field , field.value );
@@ -405,18 +480,71 @@ function fillPanel() {
 	byId( "panel-done" ).checked = Boolean( card.done );
 }
 
+// typeNote takes the text of the note as it is typed, and saves it when typing stops.
+function typeNote() {
+	if ( !cards.has( open ) ) return;
+	typed.set( open , noteField.value );
+	cards.get( open ).note = noteField.value;
+	clearTimeout( noteTimer );
+	noteTimer = setTimeout( saveNotes , QUIET );
+	showNoteState();
+}
+
+// saveNotes writes every note that was typed and is not saved.
+function saveNotes() {
+	clearTimeout( noteTimer );
+	for ( const id of typed.keys() ) writeNote( id );
+}
+
+// writeNote never has two writes of one note at once. If more was typed while one went on,
+// the text that is there at its end is written next, so the last one wins.
+function writeNote( id ) {
+	if ( writing.has( id ) ) return;
+	const text = typed.get( id );
+	writing.add( id );
+	save( async () => {
+		try {
+			await host.docs.set( "cards" , id , { note: text } );
+			unwritten.delete( id );
+			if ( typed.get( id ) === text ) typed.delete( id );
+		} catch ( error ) {
+			// There is nobody to write it for any more.
+			if ( error.code === "not_found" ) typed.delete( id );
+			else unwritten.add( id );
+			if ( typed.get( id ) === text && unwritten.has( id ) ) noteTimer = setTimeout( saveNotes , AGAIN );
+		}
+		writing.delete( id );
+		if ( typed.has( id ) && typed.get( id ) !== text ) writeNote( id );
+		showNoteState();
+	} , "message.not_saved" , () => {
+		// A change before this one failed, so it was dropped and not tried.
+		writing.delete( id );
+		unwritten.add( id );
+		noteTimer = setTimeout( saveNotes , AGAIN );
+		showNoteState();
+	} );
+}
+
+// showNoteState says that a note is not saved, beside the note while it is open, or as a
+// message on the board.
+function showNoteState() {
+	const isOpenOne = open !== null && unwritten.has( open );
+	byId( "panel-note-failed" ).hidden = !isOpenOne;
+	if ( unwritten.size > 0 && !isOpenOne ) tell( "message.note_not_saved" , saveNotes );
+	else if ( unwritten.size === 0 && told === "message.note_not_saved" ) hideMessage();
+}
+
 function saveFields() {
+	saveNotes();
 	if ( !cards.has( open ) ) return;
 	const fields = {};
 	// Pasted text can have more than one line.
 	const title = titleField.value.trim().replace( /\s*\n\s*/g , " " );
 	if ( titleField.value !== shown.get( titleField ) && title ) fields.title = title;
-	if ( noteField.value !== shown.get( noteField ) ) fields.note = noteField.value;
 	// A card without a title could not be opened again.
 	if ( !title ) titleField.value = shown.get( titleField );
 	if ( Object.keys( fields ).length === 0 ) return;
 	shown.set( titleField , titleField.value );
-	shown.set( noteField , noteField.value );
 	change( open , fields );
 }
 
@@ -430,9 +558,11 @@ function showView( view ) {
 	saveFields();
 	const id = view.match( /^\/card\/([^/]+)$/ )?.[ 1 ] ?? null;
 	if ( id === open ) return;
+	const before = open;
 	open = id;
 	if ( id === null ) {
 		panel.close();
+		faces.get( before )?.querySelector( ".face-title" ).focus();
 	} else {
 		shown.clear();
 		// Nothing of the card before may count as typed for this one.
@@ -441,6 +571,7 @@ function showView( view ) {
 		askBeforeDeleting( false );
 		if ( !panel.open ) panel.showModal();
 	}
+	showNoteState();
 	placeMessage();
 }
 
@@ -454,7 +585,8 @@ function go( view , options ) {
 // Escape and the buttons close the panel, and then the address has to follow. Back
 // changed it already.
 const closePanel = () => { if ( open !== null ) go( "/" , { back: true } ); };
-panel.addEventListener( "close" , closePanel );
+// The event comes a moment after the panel closed, and a card can be open again by then.
+panel.addEventListener( "close" , () => { if ( !panel.open ) closePanel(); } );
 byId( "panel-close" ).addEventListener( "click" , closePanel );
 byId( "panel-to-board" ).addEventListener( "click" , closePanel );
 // Next to the panel.
@@ -465,7 +597,9 @@ panel.addEventListener( "pointerdown" , ( event ) => {
 } );
 
 titleField.addEventListener( "change" , saveFields );
-noteField.addEventListener( "change" , saveFields );
+noteField.addEventListener( "input" , typeNote );
+// A blur also comes when the window is left, which the field gets no change for.
+noteField.addEventListener( "blur" , saveNotes );
 titleField.addEventListener( "keydown" , ( event ) => {
 	// Enter also ends a word that an input method is still putting together.
 	if ( event.key !== "Enter" || event.isComposing ) return;
@@ -481,8 +615,14 @@ byId( "panel-delete-no" ).addEventListener( "click" , () => {
 } );
 byId( "panel-delete-yes" ).addEventListener( "click" , () => {
 	const id = open;
+	// The card the focus goes to when this one is gone.
+	const face = faces.get( id );
+	const next = face?.nextElementSibling ?? face?.previousElementSibling;
+	const target = next?.querySelector( ".face-title" ) ?? lists.find( ( { box } ) => box === face?.parentElement )?.section.querySelector( ".list-add input" );
 	closePanel();
 	remove( id );
+	// Focusing at once breaks the next press in Safari.
+	requestAnimationFrame( () => target?.focus() );
 } );
 
 // Start
@@ -541,5 +681,10 @@ searchField.setAttribute( "aria-label" , host.text( "search.field" ) );
 byId( "search-empty" ).setAttribute( "aria-label" , host.text( "search.empty" ) );
 host.on( "view" , ( view ) => { if ( lists.length > 0 ) showView( view ); } );
 // The host does not tell a page yet when a doc changes.
-document.addEventListener( "visibilitychange" , () => { if ( !document.hidden ) start(); } );
+document.addEventListener( "visibilitychange" , () => {
+	if ( document.hidden ) saveNotes();
+	else start();
+} );
+// Leaving the page is not always a blur.
+addEventListener( "pagehide" , saveNotes );
 await start();

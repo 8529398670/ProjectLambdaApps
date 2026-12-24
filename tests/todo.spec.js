@@ -250,18 +250,19 @@ test( "a title that is HTML is shown as text" , async ( { owner } ) => {
 	await expect( frame.locator( "#lists img, #lists b" ) ).toHaveCount( 0 );
 } );
 
-test( "a card that is not saved goes away again, with a message" , async ( { owner } ) => {
+test( "a card that is not saved stays, with a message and a way to try again" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
 	await breakCalls( owner , "^docs\\.(put|batch)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
 	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved." );
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
+	await expect( frame.getByRole( "button" , { name: "Not saved. Try again" } ) ).toBeVisible();
 	await frame.getByRole( "button" , { name: "Close message" } ).click();
 
 	// In the panel the message can be pressed too.
-	await titles( frame , "todo" ).click();
+	await titles( frame , "todo" ).first().click();
 	await frame.getByLabel( "Done" , { exact: true } ).check();
 	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved." );
 	await expect( frame.getByLabel( "Done" , { exact: true } ) ).not.toBeChecked();
@@ -279,8 +280,8 @@ test( "nothing is made of a card that was never saved" , async ( { owner } ) => 
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
 	await owner.unroute( "**/_host/sealed" );
 	await frame.getByRole( "button" , { name: "Done: Bread" } ).click();
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
 	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved. The board shows" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
 	expect( ( await docs( frame ) ).map( ( card ) => card.title ) ).toEqual( [ "Milk" ] );
 } );
 
@@ -428,4 +429,268 @@ test.describe( "search" , () => {
 			await expect.poll( async () => ( await all( frame ).boundingBox() ).x ).toBeLessThan( SIZES.phone.width / 2 );
 		} );
 	} );
+} );
+
+// The note of a card
+
+const noteOf = ( frame ) => frame.evaluate( () => host.docs.list( "cards" ).then( ( all ) => all.map( ( doc ) => doc.data.note ) ) );
+
+test( "a note is saved when typing stops, with no other step" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await titles( frame , "todo" ).click();
+	await frame.getByLabel( "Note" ).pressSequentially( "a note that took a while" );
+	await expect.poll( () => noteOf( frame ) ).toEqual( [ "a note that took a while" ] );
+	await expect( frame.getByLabel( "Note" ) ).toBeFocused();
+} );
+
+test( "a note is on its way before Home is pressed, and Home does not stop it" , async ( { owner , host: machine } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await titles( frame , "todo" ).click();
+	// A slow line, so that the write is still going when the page is closed.
+	machine.tunnel.delay = 1500;
+	const sent = owner.waitForRequest( ( request ) => request.url().includes( "/_host/sealed" ) );
+	await frame.getByLabel( "Note" ).pressSequentially( "typed, then home" );
+	await sent;
+	await owner.locator( "#bar a, #bar button" ).first().click();
+	await owner.locator( ".shell-app" ).first().waitFor();
+	machine.tunnel.delay = 0;
+	await owner.goto( "/todo" );
+	const after = await frameOf( owner );
+	await expect.poll( () => noteOf( after ) ).toEqual( [ "typed, then home" ] );
+} );
+
+test( "one note is never written twice at once, and the last text wins" , async ( { owner , host: machine } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await titles( frame , "todo" ).click();
+	await frame.evaluate( () => {
+		const set = host.docs.set;
+		const all = { now: 0 , most: 0 };
+		window.watched = all;
+		host.docs.set = ( ...input ) => {
+			all.now++;
+			all.most = Math.max( all.most , all.now );
+			return set( ...input ).finally( () => { all.now--; } );
+		};
+	} );
+	machine.tunnel.delay = 700;
+	const note = frame.getByLabel( "Note" );
+	for ( const text of [ "one" , "one two" , "one two three" ] ) {
+		await note.fill( text );
+		// Longer than the quiet time, so that each one is written while the one before is going on.
+		await owner.waitForTimeout( 700 );
+	}
+	machine.tunnel.delay = 0;
+	await expect.poll( () => noteOf( frame ) ).toEqual( [ "one two three" ] );
+	expect( await frame.evaluate( () => window.watched.most ) ).toBe( 1 );
+} );
+
+test( "a note that cannot be saved stays, says so, and is saved when the line is back" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" , note: "old" } ] );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await titles( frame , "todo" ).click();
+	const note = frame.getByLabel( "Note" );
+	await note.fill( "half an hour of writing" );
+	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	// Reading works, and gives the old note.
+	await frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
+	await frame.getByLabel( "Title" ).focus();
+	await expect( note ).toHaveValue( "half an hour of writing" );
+	// The next change is tried at once.
+	await note.pressSequentially( " more" );
+	await expect( note ).toHaveValue( "half an hour of writing more" );
+	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await mendCalls( owner );
+	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "half an hour of writing more" ] );
+	await expect( frame.locator( "#panel-note-failed" ) ).toBeHidden();
+} );
+
+test( "a note that failed is told on the board when the panel is closed" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await titles( frame , "todo" ).click();
+	await frame.getByLabel( "Note" ).fill( "kept" );
+	await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
+	await expect( frame.getByRole( "alert" ) ).toContainText( "A note is not saved yet" );
+	await mendCalls( owner );
+	await frame.getByRole( "button" , { name: "Try again" } ).click();
+	await expect.poll( () => noteOf( frame ) ).toEqual( [ "kept" ] );
+	await expect( frame.getByRole( "alert" ) ).toBeHidden();
+} );
+
+test( "another device changes a note that is not being edited, and never one that was typed" , async ( { owner , context } ) => {
+	const { frame , ids } = await openBoard( owner , [ { title: "Milk" , note: "first" } ] , "/card/ID" );
+	// Another tab has its own connection, which stays whole.
+	const copy = await context.newPage();
+	await copy.goto( "/todo" );
+	const other = await frameOf( copy );
+	const elsewhere = async ( note ) => {
+		await other.evaluate( ( [ id , note ] ) => host.docs.set( "cards" , id , { note } ) , [ ids[ 0 ] , note ] );
+		await frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
+	};
+	const note = frame.getByLabel( "Note" );
+	await note.focus();
+	await elsewhere( "from another device" );
+	await expect( note ).toHaveValue( "from another device" );
+
+	// What was typed is not saved, and nothing that is read replaces it.
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await note.fill( "typed here" );
+	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await elsewhere( "again from another device" );
+	await owner.waitForTimeout( 500 );
+	await expect( note ).toHaveValue( "typed here" );
+	await frame.getByLabel( "Title" ).focus();
+	await elsewhere( "and once more" );
+	await owner.waitForTimeout( 500 );
+	await expect( note ).toHaveValue( "typed here" );
+	await mendCalls( owner );
+	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "typed here" ] );
+} );
+
+// Cards that are added
+
+test( "cards that were not saved stay, say so, and can be sent again" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
+	for ( const title of [ "Bread" , "Eggs" ] ) {
+		await field.fill( title );
+		await field.press( "Enter" );
+	}
+	await expect( frame.getByRole( "button" , { name: "Not saved. Try again" } ) ).toHaveCount( 2 );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" , "Eggs" ] );
+	await mendCalls( owner );
+	await frame.getByRole( "button" , { name: "Not saved. Try again" } ).first().click();
+	await expect( frame.getByRole( "button" , { name: "Not saved. Try again" } ) ).toHaveCount( 1 );
+	await frame.getByRole( "button" , { name: "Not saved. Try again" } ).click();
+	await expect( frame.getByRole( "button" , { name: "Not saved. Try again" } ) ).toHaveCount( 0 );
+	await saved( frame );
+	const after = await reload( owner );
+	await expect( titles( after , "todo" ) ).toHaveText( [ "Milk" , "Bread" , "Eggs" ] );
+} );
+
+test( "a card that was not saved can be deleted without asking the host" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
+	await field.fill( "Bread" );
+	await field.press( "Enter" );
+	await frame.getByRole( "button" , { name: "Not saved. Try again" } ).waitFor();
+	await titles( frame , "todo" ).last().click();
+	await frame.getByRole( "button" , { name: "Delete card" } ).click();
+	await frame.getByRole( "button" , { name: "Delete" , exact: true } ).click();
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
+	await mendCalls( owner );
+	await frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
+} );
+
+// Long titles
+
+for ( const [ what , title ] of [ [ "3000 letters" , "x".repeat( 3000 ) ] , [ "words" , "word ".repeat( 600 ) ] , [ "300 lines" , Array.from( { length: 300 } , ( _ , at ) => `line ${at}` ).join( "\n" ) ] ] ) {
+	test( `a title of ${what} takes six lines at most on the board, and all of it shows in the panel` , async ( { owner } ) => {
+		const { frame } = await openBoard( owner , [ { title } , { title: "Milk" } ] );
+		const text = titles( frame , "todo" ).first().locator( "span" );
+		const { height , line } = await text.evaluate( ( one ) => ( { height: one.getBoundingClientRect().height , line: parseFloat( getComputedStyle( one ).lineHeight ) } ) );
+		expect( height ).toBeLessThanOrEqual( line * 6 + 1 );
+		expect( height ).toBeGreaterThan( line * 5 );
+		await titles( frame , "todo" ).first().click();
+		// The field is only as long as it has to be, and the rest is there by scrolling.
+		await expect( frame.getByLabel( "Title" ) ).toHaveValue( title );
+		await owner.keyboard.press( "Escape" );
+		await expect( panelOf( frame ) ).toBeHidden();
+		await saved( frame );
+		expect( ( await docs( frame ) ).map( ( card ) => card.title ) ).toContain( title );
+	} );
+}
+
+// The keyboard
+
+test( "the focus goes back to the card that the panel was opened from" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } , { title: "Eggs" } ] );
+	const bread = frame.getByRole( "button" , { name: "Bread" , exact: true } );
+	// The next step waits until the address has followed, or it can undo this one.
+	const view = () => frame.evaluate( () => host.view );
+	await bread.focus();
+	await owner.keyboard.press( "Enter" );
+	await expect( panelOf( frame ) ).toBeVisible();
+	await expect.poll( view ).toMatch( /^\/card\// );
+	await owner.keyboard.press( "Escape" );
+	await expect( panelOf( frame ) ).toBeHidden();
+	await expect.poll( view ).toBe( "/" );
+	await expect( owner ).toHaveURL( "/todo" );
+	await expect( bread ).toBeFocused();
+	await bread.click();
+	await expect.poll( view ).toMatch( /^\/card\// );
+	await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
+	await expect.poll( view ).toBe( "/" );
+	await expect( owner ).toHaveURL( "/todo" );
+	await expect( bread ).toBeFocused();
+
+	// A card that is deleted leaves the focus with the one beside it.
+	const remove = async ( name ) => {
+		await frame.getByRole( "button" , { name , exact: true } ).click();
+		await expect.poll( view ).toMatch( /^\/card\// );
+		await frame.getByRole( "button" , { name: "Delete card" } ).click();
+		await frame.getByRole( "button" , { name: "Delete" , exact: true } ).click();
+		await expect.poll( view ).toBe( "/" );
+		await expect( owner ).toHaveURL( "/todo" );
+	};
+	await remove( "Bread" );
+	await expect( frame.getByRole( "button" , { name: "Eggs" , exact: true } ) ).toBeFocused();
+	await remove( "Eggs" );
+	await expect( frame.getByRole( "button" , { name: "Milk" , exact: true } ) ).toBeFocused();
+	await remove( "Milk" );
+	await expect( frame.getByRole( "textbox" , { name: "Add a card to To do" } ) ).toBeFocused();
+} );
+
+test( "Escape closes the sort menu and the focus goes back to its button" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	const menu = listOf( frame , "todo" ).locator( ".list-sort" );
+	await menu.locator( "summary" ).focus();
+	await owner.keyboard.press( "Enter" );
+	await expect( menu ).toHaveJSProperty( "open" , true );
+	await frame.getByRole( "button" , { name: "By title" } ).focus();
+	await owner.keyboard.press( "Escape" );
+	await expect( menu ).toHaveJSProperty( "open" , false );
+	await expect( menu.locator( "summary" ) ).toBeFocused();
+} );
+
+test( "the arrow keys on the handle move a card by one place, and the handle keeps the focus" , async ( { owner } ) => {
+	let { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } , { title: "Eggs" } ] );
+	const handle = frame.getByRole( "button" , { name: /^Move Bread/ } );
+	await expect( handle ).toHaveAttribute( "aria-label" , /arrow/ );
+	await handle.focus();
+	await owner.keyboard.press( "ArrowUp" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Bread" , "Milk" , "Eggs" ] );
+	await expect( handle ).toBeFocused();
+	// There is no place above the first one.
+	await owner.keyboard.press( "ArrowUp" );
+	await owner.keyboard.press( "ArrowDown" );
+	await owner.keyboard.press( "ArrowDown" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
+	await owner.keyboard.press( "ArrowDown" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
+	await expect( handle ).toBeFocused();
+	await saved( frame );
+	frame = await reload( owner );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
+} );
+
+test( "a note that waits behind a change that failed is still saved" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await titles( frame , "todo" ).click();
+	// All in one step, so that the note is in the queue behind the change that fails.
+	await frame.evaluate( () => {
+		document.getElementById( "panel-done" ).click();
+		const note = document.getElementById( "panel-note" );
+		note.focus();
+		note.value = "waited";
+		note.dispatchEvent( new Event( "input" ) );
+		note.blur();
+	} );
+	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await mendCalls( owner );
+	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "waited" ] );
 } );

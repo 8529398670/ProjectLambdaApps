@@ -11,7 +11,8 @@ list:
   sort_title: By title
   sort_done: Finished last
 card:
-  drag: Move {title}
+  drag: "Move {title}: press the up or down arrow key"
+  retry: Not saved. Try again
   tick: "Done: {title}"
 search:
   field: Find cards
@@ -28,11 +29,13 @@ panel:
   delete_question: Delete this card? It cannot be brought back.
   delete_yes: Delete
   delete_no: Keep
+  note_failed: The note is not saved yet. It is tried again by itself.
   missing: This card is not here any more.
   to_board: Show the board
 message:
   not_saved: That was not saved. The board shows what is really there.
   not_saved_or_read: That was not saved, and the board cannot be read right now. What you see may be old.
+  note_not_saved: A note is not saved yet. It is tried again by itself.
   not_sorted: The list could not be sorted. Try again.
   not_searched: The cards could not be searched. Try again.
   not_read: The board cannot be read right now. What you see may be old.
