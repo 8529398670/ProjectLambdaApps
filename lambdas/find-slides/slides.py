@@ -41,6 +41,13 @@ CELLS = 16
 CELL_CHANGE = 18
 CELLS_CHANGED = 0.005
 
+# What differs this much from most of its cell is written or drawn there. It is gone where at least
+# half of that difference is, and one cell in which this part is gone makes another slide. A lost slide
+# is worse than one that is there twice.
+INK = 12
+INK_LEAST = 3
+INK_GONE = 0.2
+
 # A cell in which something moves in so many of the frames shows a speaker, and says nothing about
 # the slide.
 MOVES = 6
@@ -149,6 +156,21 @@ def plan( changes , length ):
 			at = ( start + end ) / 2
 		planned.append( ( first , round( max( 0.0 , min( at , length - 0.2 ) ) , 2 ) ) )
 	return planned
+
+
+def adds_to( one , other , moved , count ):
+	"""Says whether the second picture has everything that is on the first, and more, as when the
+	points of a slide come one by one. Each cell counts alone, so that another title is enough to
+	be another slide."""
+	size = video.SMALL // CELLS
+	still = np.kron( moved <= MOVES_OFTEN * count , np.ones( ( size , size ) , dtype=bool ) )
+	squares = one.reshape( CELLS , size , CELLS , size )
+	paper = np.median( squares , axis=( 1 , 3 ) , keepdims=True )
+	before , after = ( np.abs( picture.reshape( squares.shape ) - paper ).reshape( one.shape ) for picture in ( one , other ) )
+	ink = ( before > INK ) & still
+	gone = ink & ( after < before / 2 )
+	inks , gones = ( cells( part.astype( np.float32 ) , size ) * size * size for part in ( ink , gone ) )
+	return not ( ( inks >= INK_LEAST ) & ( gones > INK_GONE * inks ) ).any()
 
 
 def is_same( one , other , moved , count ):

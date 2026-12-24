@@ -70,7 +70,10 @@ class FindSlides( unittest.TestCase ):
 		run = Run( self.contents )
 		self.assertEqual( run.answer , { "result": { "slides": 40 } } )
 		self.is_right( run.fields[ "slides" ] )
-		self.assertEqual( run.deleted , [ "old" ] )
+		# The pictures of slides that got more later are gone.
+		pictures = { name for name , ( about , _ ) in run.written.items() if "copy_of" not in about }
+		self.assertEqual( set( run.deleted ) , { "old" } | pictures - { one[ "file" ] for one in run.fields[ "slides" ] } )
+		self.assertGreater( len( run.deleted ) , 5 )
 		for slide in run.fields[ "slides" ]:
 			about , picture = run.written[ slide[ "file" ] ]
 			self.assertEqual( ( about[ "doc" ] , about[ "type" ] ) , ( "v" , "image/jpeg" ) )
@@ -90,9 +93,8 @@ class FindSlides( unittest.TestCase ):
 				again = Run( self.contents , { "id": "j" , "try": 2 , "note": note } )
 				self.assertEqual( len( again.notes ) , len( run.notes ) - number - 1 )
 				self.is_right( again.fields[ "slides" ] )
-				old = len( note[ "found" ] )
 				# Each picture has a small copy.
-				self.assertEqual( len( again.written ) , 2 * ( len( self.starts ) - old ) )
+				self.assertEqual( len( again.written ) , 2 * ( len( pictures ) - note[ "tried" ] ) )
 
 	def test_when_the_host_is_gone( self ):
 		run = Run( self.contents , stop_after=5 )

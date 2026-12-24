@@ -98,7 +98,8 @@ def look( run , path , length ):
 
 
 def take( run , path , planned , doc , folder ):
-	"""Saves a picture of each slide that differs from the one before."""
+	"""Saves a picture of each slide that differs from the one before. If a slide only got more, the
+	new picture takes the place of the old one."""
 	def grab( one ):
 		number , ( _ , at ) = one
 		picture = os.path.join( folder , f"{number}.jpg" )
@@ -111,17 +112,24 @@ def take( run , path , planned , doc , folder ):
 	left = list( enumerate( planned ) )[ run.tried: ]
 	with ThreadPoolExecutor( WORKERS ) as pool:
 		for ( number , ( start , at ) ) , ( picture , got ) in zip( left , pool.map( grab , left ) ):
+			old = None
 			if got and not ( last and slides.is_same( last[ 1 ] , got[ 1 ] , run.moved , run.count ) ):
+				is_more = last is not None and slides.adds_to( last[ 1 ] , got[ 1 ] , run.moved , run.count )
 				( width , height ) , _ = last = got
 				about = { "collection": "videos" , "doc": doc , "name": f"{number + 1}.jpg" , "type": "image/jpeg" }
 				name = run.host.write_file( picture , about )
 				run.host.write_file( f"{picture}.small.jpg" , about | { "copy_of": name , "copy": "small" } )
-				run.found.append( { "at": start , "taken": at , "file": name , "width": width , "height": height } )
+				old = run.found.pop() if is_more else None
+				begun = old[ "at" ] if old else start
+				run.found.append( { "at": begun , "taken": at , "file": name , "width": width , "height": height } )
 			for name in ( picture , f"{picture}.small.jpg" ):
 				if os.path.exists( name ):
 					os.remove( name )
 			run.tried = number + 1
 			run.save()
+			if old:
+				# Its small copy goes with it.
+				run.host.send( "files.delete" , { "file": old[ "file" ] } )
 			run.tell( LOOKING + ( 1 - LOOKING ) * run.tried / len( planned ) , "saving" )
 
 

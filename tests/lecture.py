@@ -1,5 +1,5 @@
 """Makes the video of a lecture whose slides are known: some fade in, on some the points come one
-by one, and the speaker moves in a corner all the time.
+by one, with a diagram in between, and the speaker moves in a corner all the time.
 
   python3 tests/lecture.py <file> [seconds] [slides] [height]"""
 
@@ -49,6 +49,9 @@ def make( path , length=3600 , count=40 , height=360 ):
 			x , y = int( random.integers( 40 , 380 ) ) * scale , int( random.integers( 60 , 180 ) ) * scale
 			slide[ y : y + 90 * scale , x : x + 160 * scale ] = int( random.integers( 60 , 180 ) )
 			lines = list( texts( random , shape , 60 * scale , 7 , scale ) )
+			for line in lines:
+				# Text goes around a picture.
+				line[ y - 8 * scale : y + 98 * scale , x - 8 * scale : x + 168 * scale ] = False
 			comes_in_points , fades = number % 3 == 1 , number % 4 == 2
 			frames = round( ( end - start ) * RATE )
 			for frame in range( frames ):
@@ -56,6 +59,8 @@ def make( path , length=3600 , count=40 , height=360 ):
 					for line in lines[ :1 ] if comes_in_points else lines:
 						slide[ line ] = 30
 					lines = lines[ 1: ] if comes_in_points else []
+					if comes_in_points and len( lines ) == 3:
+						slide[ 276 * scale : 340 * scale , 40 * scale : 460 * scale ] = 90
 				picture = slide.copy()
 				if fades and number and frame < FADE * RATE:
 					part = ( frame + 1 ) / ( FADE * RATE )
