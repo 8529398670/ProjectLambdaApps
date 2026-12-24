@@ -1,0 +1,4 @@
+collections:
+  cards: write
+timeout: 30s
+health: {list: todo, by: title}

@@ -1,3 +1,30 @@
 # Project Lambda Apps
 
-- https://github.com/8529398670/ProjectLambda
+Apps for [ProjectLambda](https://github.com/8529398670/ProjectLambda), a self-hosted serverless host. The host gets this repo by itself, and each new commit goes live once its lambdas pass their checks.
+
+| App | Pages and lambdas |
+| --- | --- |
+| [Todo](setup/todo.yaml): one board with three lists | `pages/todo-board`, `lambdas/sort-list` |
+
+## Adding it to a host
+
+In the folder of the host:
+
+```bash
+docker/host.sh add-repo apps https://github.com/8529398670/ProjectLambdaApps
+docker/host.sh add-app - < todo.yaml
+```
+
+The files in `setup/` say which pages an app has, with `apps` as the name of the repo.
+
+## Tests
+
+`scripts/test.sh` runs `host check` with the samples of the lambdas, the tests of the lambdas, and the browser tests. They use a host built from ProjectLambda, which has to be in the folder beside this one. `scripts/test.sh browser` runs only the browser tests, with whatever follows going to Playwright.
+
+`node tests/speed.js` measures the board with 500 cards. It needs a host that was built, and the packages of its browser tests, so `scripts/test.sh browser` has to run first.
+
+## Files from others
+
+| File | What | License |
+| --- | --- | --- |
+| `pages/todo-board/vendor/Sortable.min.js` | [SortableJS](https://github.com/SortableJS/Sortable) 1.15.6 | MIT |

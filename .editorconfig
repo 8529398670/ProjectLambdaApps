@@ -1,0 +1,10 @@
+root = true
+
+[*.{rs,py,js,css,html,sh}]
+indent_style = tab
+tab_width = 5
+
+# Lambdas in Python.
+[main]
+indent_style = tab
+tab_width = 5

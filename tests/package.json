@@ -1,0 +1,5 @@
+{
+  "name": "projectlambda-apps-tests",
+  "private": true,
+  "type": "module"
+}
