@@ -57,7 +57,8 @@ export async function expectSlides( frame ) {
 export async function stopInTheMiddle( page , host ) {
 	const frame = await openSlides( page );
 	await addVideo( frame , lecture().file );
-	await expect( frame.locator( "#video-state-text" ) ).toHaveText( "Looking for slides" , FOUND );
+	// That can be there for less than a second, so it is looked for in every frame.
+	await frame.waitForFunction( () => document.getElementById( "video-state-text" ).textContent === "Looking for slides" , null , { ...FOUND , polling: "raf" } );
 	await host.kill();
 	await host.relaunch();
 	return frame;
