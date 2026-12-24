@@ -168,3 +168,11 @@ progress {
 	border-radius: var(--host-radius);
 	background: var(--host-bar);
 }
+
+/* What a finger presses is 44 pixels in each direction. */
+@media (pointer: coarse) {
+	#slide-before,
+	#slide-after {
+		min-width: 44px;
+	}
+}
