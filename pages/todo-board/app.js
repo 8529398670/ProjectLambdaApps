@@ -394,6 +394,7 @@ function drawFace( id , card ) {
 
 function draw() {
 	const shows = ( { id } ) => !found || found.has( id );
+	const focused = document.activeElement;
 	let count = 0;
 	for ( const list of lists ) {
 		const wanted = cardsIn( list.id ).filter( shows ).map( ( { id , card } ) => drawFace( id , card ) );
@@ -404,6 +405,8 @@ function draw() {
 		const same = there.length === wanted.length && wanted.every( ( face , index ) => face === there[ index ] );
 		if ( !same ) list.box.replaceChildren( ...wanted );
 	}
+	// A card that is in another place now, such as after an undo, keeps the focus.
+	if ( focused !== document.activeElement && focused?.closest( ".face" ) && focused.isConnected ) focused.focus();
 	// A card can be moved only while all of them are there, or it would land between two that are
 	// not next to each other.
 	for ( const { box } of lists ) box.toggleAttribute( "disabled" , found !== null );

@@ -9,17 +9,17 @@ import { appFrameOf , expect } from "../../ProjectLambda/tests/browser/fixtures.
 export { appFrameOf , breakCalls , expect , mendCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
 export { checkOf , LONG , SIZES } from "../../ProjectLambda/tests/browser/fits.js";
 
-let made = null;
+const made = new Map();
 
-// lecture makes a video of ten minutes with 5 slides, and gives its path and when each slide comes.
-export function lecture() {
-	if ( made ) return made;
+// lecture makes a video with 5 slides, and gives its path and when each slide comes.
+export function lecture( minutes = 10 ) {
+	if ( made.has( minutes ) ) return made.get( minutes );
 	const tests = import.meta.dirname;
 	const python = execFileSync( "python3" , [ "-c" , "import lambdas; print( lambdas.program( 'find-slides' )[ 0 ] )" ] , { cwd: tests , encoding: "utf8" } ).trim();
 	const file = path.join( mkdtempSync( path.join( tmpdir() , "lecture-" ) ) , "A lecture.mp4" );
-	const said = execFileSync( python , [ path.join( tests , "lecture.py" ) , file , "600" , "5" ] , { encoding: "utf8" } );
-	made = { file , starts: JSON.parse( said ) };
-	return made;
+	const said = execFileSync( python , [ path.join( tests , "lecture.py" ) , file , String( minutes * 60 ) , "5" ] , { encoding: "utf8" } );
+	made.set( minutes , { file , starts: JSON.parse( said ) } );
+	return made.get( minutes );
 }
 
 // openSlides starts with no videos, and gives the frame of the page.
@@ -76,8 +76,7 @@ export async function addVideo( frame , file ) {
 export const FOUND = { timeout: 45_000 };
 
 // expectSlides looks whether each slide of the lecture is there once, with its time.
-export async function expectSlides( frame ) {
-	const { starts } = lecture();
+export async function expectSlides( frame , { starts } = lecture() ) {
 	const cards = frame.locator( ".slide-card" );
 	await expect( cards ).toHaveCount( starts.length , FOUND );
 	for ( const [ at , time ] of ( await cards.locator( ".slide-time" ).allTextContents() ).entries() ) {
@@ -87,12 +86,16 @@ export async function expectSlides( frame ) {
 	await expect.poll( () => cards.first().locator( "img" ).evaluate( ( picture ) => picture.naturalWidth ) ).toBe( 512 );
 }
 
+// A search in ten minutes of video can be over before anyone sees it.
+export const LONGER = 30;
+
 // stopInTheMiddle ends the host as a power cut does, while a lecture is looked through, and starts
 // it again.
 export async function stopInTheMiddle( page , host ) {
+	const { file } = lecture( LONGER );
 	const frame = await openSlides( page );
-	await addVideo( frame , lecture().file );
-	// That can be there for less than a second, so it is looked for in every frame.
+	await addVideo( frame , file );
+	// That is not there for long, so it is looked for in every frame.
 	await frame.waitForFunction( () => document.getElementById( "video-state-text" ).textContent === "Looking for slides" , null , { ...FOUND , polling: "raf" } );
 	await host.kill();
 	await host.relaunch();

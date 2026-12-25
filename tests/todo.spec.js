@@ -803,3 +803,51 @@ test( "a note that waits behind a change that failed is still saved" , async ( {
 	await mendCalls( owner );
 	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "waited" ] );
 } );
+
+test( "an undo by keyboard leaves the focus on the card" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
+	// The keys work once the page has said which ones it has.
+	await frame.waitForFunction( async () => ( await host.shortcuts.list() ).some( ( { id } ) => id === "right" ) );
+	const card = frame.locator( ".face-title" , { hasText: "Milk" } );
+	// The shell covers the page until its first picture is there.
+	await expect( async () => { await card.focus(); await expect( card ).toBeFocused( { timeout: 200 } ); } ).toPass();
+	await owner.keyboard.press( "Shift+ArrowRight" );
+	await expect( frame.locator( ".list" ).nth( 1 ).locator( ".face" ) ).toHaveCount( 1 );
+	await expect( card ).toBeFocused();
+	await owner.keyboard.press( "ControlOrMeta+z" );
+	await expect( frame.locator( ".list" ).first().locator( ".face" ) ).toHaveCount( 2 );
+	await expect( card ).toBeFocused();
+} );
+
+test( "a board is looked at as it was, and put back to that" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
+	const all = ( frame ) => Promise.all( [ 0 , 1 ].map( ( at ) => frame.locator( ".list" ).nth( at ).locator( ".face-title" ).allTextContents() ) );
+	const before = await all( frame );
+	// The keys work once the page has said which ones it has.
+	await frame.waitForFunction( async () => ( await host.shortcuts.list() ).some( ( { id } ) => id === "right" ) );
+	const action = await owner.evaluate( async () => ( await Undo.ask( Page.current , "actions.list" , { limit: 1 } ) ).items[ 0 ].action );
+	await frame.locator( ".face-title" , { hasText: "Milk" } ).focus();
+	await owner.keyboard.press( "Shift+ArrowRight" );
+	await expect( frame.locator( ".list" ).nth( 1 ).locator( ".face" ) ).toHaveCount( 1 );
+	await frame.evaluate( async () => {
+		const items = await host.docs.list( "cards" );
+		await host.docs.delete( "cards" , items.find( ( { data } ) => data.title === "Bread" ).id );
+	} );
+	await owner.goto( "/todo" );
+	const after = await all( await frameOf( owner ) );
+	expect( after ).not.toEqual( before );
+
+	// The oldest state with both cards is in the list of the shell.
+	await owner.locator( "#bar-menu" ).click();
+	await owner.locator( "#bar-history" ).click();
+	const at = await owner.evaluate( async ( action ) => ( await Undo.ask( Page.current , "actions.list" , { limit: 50 } ) ).items.findIndex( ( one ) => one.action === action ) , action );
+	await owner.locator( "#history dialog .shell-row" ).nth( at ).getByRole( "button" , { name: /^Show how it was/ } ).click();
+	await expect( owner.locator( "#past" ) ).toBeVisible();
+	await expect.poll( async () => all( await frameOf( owner ) ) ).toEqual( before );
+	await owner.locator( "#past-back" ).click();
+	await owner.locator( "#ask-yes" ).click();
+	await expect( owner.locator( "#past" ) ).toBeHidden();
+	await expect.poll( async () => all( await frameOf( owner ) ) ).toEqual( before );
+	await owner.keyboard.press( "ControlOrMeta+z" );
+	await expect.poll( async () => all( await frameOf( owner ) ) ).toEqual( after );
+} );

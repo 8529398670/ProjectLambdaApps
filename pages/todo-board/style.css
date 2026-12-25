@@ -133,6 +133,11 @@ body {
 	color: inherit;
 }
 
+/* A card draws nothing outside its edge, so the ring is inside. */
+.face :focus-visible {
+	outline-offset: -3px;
+}
+
 .face-tick,
 .face .host-list-move {
 	flex: none;
@@ -153,7 +158,8 @@ body {
 	flex: 1;
 	min-width: 0;
 	min-height: 2.75rem;
-	padding: 0.6rem 0;
+	padding: 0.6rem 0.35rem;
+	margin-inline: -0.35rem;
 	text-align: left;
 	overflow-wrap: anywhere;
 }

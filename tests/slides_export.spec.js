@@ -61,6 +61,7 @@ const cropOf = async ( frame , id ) => ( await dataOf( frame , id ) ).crop ?? nu
 test( "a crop is drawn, moved, resized, typed in and taken back" , async ( { owner } ) => {
 	const { frame , id } = await openDeck( owner , 3 , { crop_suggested: { left: 0 , top: 0 , width: 0.5 , height: 1 } } );
 	await frame.locator( "#video-crop" ).click();
+	await expect( frame.locator( "#crop-box" ) ).toBeVisible();
 	const stage = await frame.locator( "#crop-stage" ).boundingBox();
 	const at = ( x , y ) => [ stage.x + stage.width * x , stage.y + stage.height * y ];
 	const drag = async ( from , to ) => {
@@ -130,11 +131,14 @@ test( "40 slides, 3 left out and a crop become files of 37 pages" , async ( { ow
 	await exportBoth( owner );
 } );
 
-test( "nothing changes during an export, and it is found again after a reload" , async ( { owner } ) => {
-	const { frame } = await openDeck( owner , 30 );
+test( "nothing changes during an export, and it is found again after a reload" , async ( { owner , browserName } ) => {
+	const { frame , id } = await openDeck( owner , 30 );
 	await exportAs( frame , "pdf" );
-	await expect( frame.locator( "#export-cancel" ) ).toBeFocused();
+	// A click does not give a button the focus in Safari, so there is none to pass on.
+	if ( browserName !== "webkit" ) await expect( frame.locator( "#export-cancel" ) ).toBeFocused();
 	await expect( picks( frame ).first() ).toBeDisabled();
+	// The page says so a moment before the host knows of it.
+	await expect.poll( () => frame.evaluate( async ( id ) => ( await host.jobs( { doc: { collection: "videos" , id } , limit: 1 } ) ).items.length , id ) ).toBe( 1 );
 	await owner.reload();
 	const again = await appFrameOf( owner );
 	await expect( again.locator( "#video-files li" ) ).toHaveCount( 1 , FOUND );
@@ -155,7 +159,8 @@ test( "an export is cancelled, and one with no slides does not start" , async ( 
 	await expect( message( frame ) ).toContainText( "Every slide is left out" );
 } );
 
-test( "everything works with the keyboard alone" , async ( { owner } ) => {
+test( "everything works with the keyboard alone" , async ( { owner , browserName } ) => {
+	test.skip( browserName === "webkit" , "Tab leaves out buttons there, unless a setting of Safari says otherwise" );
 	const { frame , id , files } = await openDeck( owner , 5 );
 	const press = ( ...keys ) => keys.reduce( ( before , key ) => before.then( () => owner.keyboard.press( key ) ) , Promise.resolve() );
 	const tabTo = async ( selector ) => {

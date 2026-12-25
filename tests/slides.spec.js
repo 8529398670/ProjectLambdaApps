@@ -1,6 +1,6 @@
 import { mkdirSync , writeFileSync } from "node:fs";
 import path from "node:path";
-import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , mendCalls , message , openSlides , stopInTheMiddle , test } from "./slides.js";
+import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , LONGER , mendCalls , message , openSlides , stopInTheMiddle , test } from "./slides.js";
 
 const cards = ( frame ) => frame.locator( ".slide-card" );
 
@@ -83,7 +83,7 @@ test( "the host stops in the middle" , async ( { owner , host } ) => {
 	// Nobody else has the key of the video, so it has to be started again.
 	await expect( frame.locator( "#video-failed" ) ).toBeVisible( FOUND );
 	await frame.locator( "#video-find" ).click();
-	await expectSlides( frame );
+	await expectSlides( frame , lecture( LONGER ) );
 } );
 
 // A video that was only made as a doc, so that these tests need no lecture.

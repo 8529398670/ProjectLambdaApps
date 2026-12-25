@@ -142,11 +142,17 @@ async function watchFind( id ) {
 	await readAgain( id );
 }
 
+// logRefusal keeps why a job did not start. The person only gets to try again.
+function logRefusal( lambda , { code , status , source } ) {
+	host.log( "warn" , "A job did not start." , { lambda , code , status , source } ).catch( () => {} );
+}
+
 async function find( id ) {
 	finds.delete( id );
 	try {
 		await host.start( FIND , { video: id } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
-	} catch {
+	} catch ( error ) {
+		logRefusal( FIND , error );
 		tellAgain( "message.not_started" , () => find( id ) );
 		return;
 	}
@@ -594,7 +600,8 @@ async function startExport( id , options ) {
 	let job;
 	try {
 		job = await host.start( EXPORT , { video: id , ...options } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
-	} catch {
+	} catch ( error ) {
+		logRefusal( EXPORT , error );
 		exports.delete( id );
 		drawExport( id );
 		tellAgain( "message.not_exported" , () => startExport( id , options ) );
