@@ -12,8 +12,8 @@ test( "the board adds, sorts and searches" , async ( { owner } ) => {
 	await field.fill( "Milk" );
 	await field.press( "Enter" );
 	await expect( titles ).toHaveText( [ "pears" , "Apples" , "Milk" ] );
-	await list.locator( "summary" ).click();
-	await frame.getByRole( "button" , { name: "By title" } ).click();
+	await list.locator( ".list-sort > button" ).click();
+	await frame.getByRole( "menuitem" , { name: "By title" } ).click();
 	await expect( titles ).toHaveText( [ "Apples" , "Milk" , "pears" ] );
 	const search = frame.getByRole( "textbox" , { name: "Find cards" } );
 	for ( const [ text , found ] of [ [ "ECLAIR" , "Apples" ] , [ "mil" , "Milk" ] ] ) {

@@ -1,6 +1,6 @@
 import { mkdirSync , writeFileSync } from "node:fs";
 import path from "node:path";
-import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , mendCalls , openSlides , stopInTheMiddle , test } from "./slides.js";
+import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , mendCalls , message , openSlides , stopInTheMiddle , test } from "./slides.js";
 
 const cards = ( frame ) => frame.locator( ".slide-card" );
 
@@ -13,7 +13,7 @@ test( "a video becomes its slides" , async ( { owner } ) => {
 	await expectSlides( frame );
 	await expect( frame.locator( "#video-state-text" ) ).toHaveText( `Slides: ${starts.length}` );
 
-	await cards( frame ).nth( 1 ).click();
+	await cards( frame ).nth( 1 ).locator( ".slide-open" ).click();
 	const picture = frame.locator( "#slide-picture" );
 	await expect.poll( () => picture.evaluate( ( shown ) => shown.naturalWidth ) ).toBe( 640 );
 	const download = owner.waitForEvent( "download" );
@@ -29,8 +29,11 @@ test( "a video becomes its slides" , async ( { owner } ) => {
 	await expect( cards( frame ) ).toHaveCount( starts.length );
 
 	await frame.locator( "#video-delete" ).click();
-	await owner.getByRole( "button" , { name: "Delete" , exact: true } ).click();
 	await expect( frame.locator( "#list-empty" ) ).toBeVisible();
+	await expect( message( frame ) ).toContainText( "Video deleted." );
+	await message( frame ).getByRole( "button" , { name: "Undo" } ).click();
+	await frame.locator( ".row-button" ).click();
+	await expect( cards( frame ) ).toHaveCount( starts.length );
 } );
 
 test( "the page is closed while the job runs" , async ( { owner } ) => {
@@ -50,7 +53,7 @@ test( "a file that is not a video" , async ( { owner } , info ) => {
 	mkdirSync( info.outputDir , { recursive: true } );
 	for ( const file of [ text , fake ] ) writeFileSync( file , "Only a text." );
 	await frame.locator( "#choose" ).setInputFiles( text );
-	await expect( frame.locator( "#message-text" ) ).toHaveText( "That is not a video." );
+	await expect( message( frame ) ).toHaveText( "That is not a video." );
 	await addVideo( frame , fake );
 	await expect( frame.locator( "#video-failed" ) ).toHaveText( "This file is not a video that can be read." , FOUND );
 	// It says so after a reload too.
@@ -96,34 +99,18 @@ async function openVideo( owner ) {
 
 const videos = ( frame ) => frame.evaluate( async () => ( await host.docs.list( "videos" ) ).length );
 
-test( "a video that was not deleted says so, can be closed, and can be tried again" , async ( { owner } ) => {
+test( "a video that was not deleted says so, is there again, and can be tried again" , async ( { owner } ) => {
 	const frame = await openVideo( owner );
 	await breakCalls( owner , "^docs\\.(delete|batch)$" );
 	await frame.locator( "#video-delete" ).click();
-	await owner.locator( "#ask-yes" ).click();
-	await expect( frame.locator( "#message-text" ) ).toHaveText( "The video was not deleted." );
-	await frame.getByRole( "button" , { name: "Close message" } ).click();
-	await expect( frame.locator( "#message" ) ).toBeHidden();
-
-	await frame.locator( "#video-delete" ).click();
-	await owner.locator( "#ask-yes" ).click();
-	await expect( frame.locator( "#message-again" ) ).toBeVisible();
-	await mendCalls( owner );
-	await frame.locator( "#message-again" ).click();
-	await expect( frame.locator( "#list-empty" ) ).toBeVisible();
-	expect( await videos( frame ) ).toBe( 0 );
-} );
-
-test( "an answer that comes after the video was left deletes nothing" , async ( { owner } ) => {
-	const frame = await openVideo( owner );
-	await frame.locator( "#video-delete" ).click();
-	await owner.locator( "#ask" ).waitFor();
-	await owner.goBack();
-	await expect( frame.locator( "#list" ) ).toBeVisible();
-	// The shell may have answered no by itself already.
-	if ( await owner.locator( "#ask-yes" ).isVisible() ) await owner.locator( "#ask-yes" ).click();
-	await expect( owner.locator( "#ask" ) ).toBeHidden();
+	await expect( message( frame ) ).toContainText( "The video was not deleted." );
 	await expect( frame.locator( ".row-button" ) ).toHaveCount( 1 );
-	expect( await videos( frame ) ).toBe( 1 );
+	await mendCalls( owner );
+	await message( frame ).getByRole( "button" , { name: "Try again" } ).click();
+	await expect( frame.locator( "#list-empty" ) ).toBeVisible();
+	await expect.poll( () => videos( frame ) ).toBe( 0 );
+	// The undo leads to the list, where the video is again.
+	await owner.keyboard.press( "ControlOrMeta+z" );
+	await expect( frame.locator( ".row-button" ) ).toHaveCount( 1 );
 	expect( new URL( owner.url() ).pathname ).toBe( "/slides" );
 } );

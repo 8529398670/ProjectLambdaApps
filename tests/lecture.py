@@ -1,7 +1,11 @@
 """Makes the video of a lecture whose slides are known: some fade in, on some the points come one
 by one, with a diagram in between, and the speaker moves in a corner all the time.
 
-  python3 tests/lecture.py <file> [seconds] [slides] [height]"""
+  python3 tests/lecture.py <file> [seconds] [slides] [height] [layout]
+
+The layout is `corner` for slides that fill the frame, with the speaker over their lower right
+corner, as it is without one. In `framed` the slides lie in a rectangle on a backdrop, with the
+speaker in a pane beside them."""
 
 import json
 import subprocess
@@ -11,6 +15,17 @@ import numpy as np
 
 RATE = 10
 FADE = 1.0
+
+# Where the slides lie in a framed lecture, as parts of the frame: left , top , right , bottom.
+FRAMED = ( 0.05 , 0.1 , 0.75 , 0.9 )
+
+# The pane of the speaker and the logo in a framed lecture, in pixels of a frame 640 wide and 360
+# high: left , top , right , bottom. The logo is the same in every picture.
+PANE = ( 490 , 160 , 600 , 240 )
+LOGO = ( 500 , 20 , 620 , 50 )
+
+# The luma of the backdrop and of the logo.
+BACKDROP , LOGO_LUMA = 40 , 110
 
 
 def texts( random , shape , top , lines , scale ):
@@ -27,11 +42,17 @@ def texts( random , shape , top , lines , scale ):
 		yield line
 
 
-def make( path , length=3600 , count=40 , height=360 ):
+def make( path , length=3600 , count=40 , height=360 , layout="corner" ):
 	"""Writes the video, and gives when each slide came."""
 	random = np.random.default_rng( 7 )
 	scale , width = height // 360 , height * 16 // 9
-	shape = ( height , width )
+	shape = frame = ( height , width )
+	if layout == "framed":
+		left , top , right , bottom = ( round( part * size ) for part , size in zip( FRAMED , ( width , height ) * 2 ) )
+		shape = ( bottom - top , right - left )
+		backdrop = np.full( frame , BACKDROP , dtype=np.uint8 )
+		x0 , y0 , x1 , y1 = ( one * scale for one in LOGO )
+		backdrop[ y0 : y1 , x0 : x1 ] = LOGO_LUMA
 	# No two slides are as long, and none is short.
 	parts = random.uniform( 0.6 , 1.4 , count )
 	starts = np.round( np.concatenate( [ [ 0 ] , np.cumsum( parts )[ :-1 ] / parts.sum() * length ] ) , 1 )
@@ -65,7 +86,13 @@ def make( path , length=3600 , count=40 , height=360 ):
 				if fades and number and frame < FADE * RATE:
 					part = ( frame + 1 ) / ( FADE * RATE )
 					picture = ( before * ( 1 - part ) + slide * part ).astype( np.uint8 )
-				speaker( picture , start + frame / RATE , scale )
+				if layout == "framed":
+					picture , inner = backdrop.copy() , picture
+					picture[ top : bottom , left : right ] = inner
+					x0 , y0 , x1 , y1 = ( one * scale for one in PANE )
+					speaker( picture[ y0 : y1 , x0 : x1 ] , start + frame / RATE , scale )
+				else:
+					speaker( picture , start + frame / RATE , scale )
 				process.stdin.write( picture.tobytes() )
 			before = slide
 	if process.returncode != 0:
@@ -86,4 +113,4 @@ def speaker( picture , at , scale ):
 
 
 if __name__ == "__main__":
-	print( json.dumps( make( sys.argv[ 1 ] , *( int( one ) for one in sys.argv[ 2: ] ) ) ) )
+	print( json.dumps( make( sys.argv[ 1 ] , *( int( one ) for one in sys.argv[ 2:5 ] ) , *sys.argv[ 5: ] ) ) )

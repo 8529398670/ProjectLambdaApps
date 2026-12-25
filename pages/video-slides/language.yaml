@@ -15,30 +15,81 @@ state:
   ready: Not looked through yet
   failed: The slides were not found
   slides: "Slides: {slides}"
+  slides_of: "Slides: {slides} of {all}"
 video:
   back: All videos
   delete: Delete the video
-  delete_question: Delete this video and its slides? They cannot be brought back.
-  delete_yes: Delete
-  delete_no: Keep
   missing: This video is not here any more.
   none: No slides were found in this video.
   choose: Choose the video again
   choose_hint: Choose the same file again, and the upload goes on where it stopped.
   find: Look for slides
+  export: Export
+  crop: Crop
+  hint: Slides without a check mark are left out of what you export.
+  hint_keys: Hold Shift to change several at once.
   slide: "Slide {number}, at {time}"
+  pick: "Use slide {number}, at {time}"
 slide:
   back: All slides
   save: Save
   before: The slide before
   after: The next slide
+  pick: Use this slide
+crop:
+  heading: Crop all slides
+  hint: Draw a box around what every slide should show.
+  hint_keys: The arrow keys move the box, and with Shift they change its size.
+  box: The part that is shown
+  suggested: Use the suggestion
+  whole: Whole picture
+  left: From the left, in %
+  top: From the top, in %
+  width: Width, in %
+  height: Height, in %
+  now: "Left {left}%, top {top}%, width {width}%, height {height}%"
+export:
+  heading: Export the slides
+  kind: File
+  pdf: PDF
+  pptx: PowerPoint
+  size: Page size
+  size_picture: As the slides
+  size_wide: Wide, 16:9
+  size_narrow: Narrow, 4:3
+  size_a4: A4
+  size_letter: Letter
+  start: Export
+  leave: Cancel
+  cancel: Cancel the export
+  waiting: Waiting to export
+  loading: Getting the slides
+  writing: Writing the file
+  file: "{kind}, pages: {pages}, made {time}"
+  ready: "The {kind} file is ready."
+  save: Save
+  save_kind: "Save the {kind} file"
 message:
   not_read: The videos cannot be read right now.
   not_video: That is not a video.
   not_uploaded: The upload has stopped. Choose the same file again to go on.
   not_started: The search for slides did not start.
+  deleted: Video deleted.
   not_deleted: The video was not deleted.
+  not_changed: The change was not saved.
   not_saved: The slide was not saved.
   not_shown: The slide cannot be shown right now.
+  no_slides: Every slide is left out, so there is nothing to export.
+  not_exported: The export did not start.
+  no_file: This file is not there any more. Export the slides again.
+  file_not_saved: The file was not saved.
+  busy: The slides can be changed again when the export is done.
   try_again: Try again
-  close: Close message
+  undo: Undo
+shortcuts:
+  add: Add a video
+  before: The slide before
+  after: The next slide
+  pick: Use a slide or leave it out
+  crop: Crop the slides
+  export: Export the slides

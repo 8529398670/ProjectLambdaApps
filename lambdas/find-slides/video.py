@@ -50,6 +50,17 @@ def frames( path , start , length ):
 			yield np.frombuffer( raw , dtype=np.uint8 ).reshape( HEIGHT , WIDTH ).astype( np.int16 )
 
 
+def picture( path , at , width , height ):
+	"""Gives the gray picture at one moment, of this size, or None if there is none then."""
+	scale = f"scale={width}:{height}:flags=area:out_range=full"
+	command = [ "ffmpeg" , *QUIET , "-ss" , f"{at:.3f}" , "-i" , path , "-frames:v" , "1" , "-threads" , "1" ]
+	command += [ "-an" , "-sn" , "-dn" , "-vf" , f"{scale},format=gray" , "-f" , "rawvideo" , "-" ]
+	raw = subprocess.run( command , stdin=subprocess.DEVNULL , capture_output=True ).stdout
+	if len( raw ) != width * height:
+		return None
+	return np.frombuffer( raw , dtype=np.uint8 ).reshape( height , width )
+
+
 def grab( path , at , picture ):
 	"""Writes the picture at one moment as a JPEG, and a small copy beside it. Gives its size and a
 	tiny gray one to compare, or None if there is no picture then."""

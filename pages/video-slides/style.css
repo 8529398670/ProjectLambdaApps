@@ -15,26 +15,14 @@ h1 {
 	overflow-wrap: anywhere;
 }
 
+/* It gets the focus only so that a screen reader begins there. */
+h1:focus {
+	outline: none;
+}
+
 main p {
 	margin: 0;
 	color: var(--host-muted);
-}
-
-#message {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 0.75rem;
-	margin: 1rem;
-}
-
-#message-text {
-	flex: 1 1 12rem;
-}
-
-#message .btn {
-	min-width: 44px;
-	min-height: 44px;
 }
 
 .buttons {
@@ -116,7 +104,9 @@ main p {
 	align-self: stretch;
 }
 
-#video-failed {
+#video-failed,
+#export-failed,
+#crop-busy {
 	color: inherit;
 }
 
@@ -137,42 +127,184 @@ progress {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
-	padding: 0;
 	border: 1px solid var(--host-border);
 	border-radius: var(--host-radius);
 	background: var(--host-surface);
-	color: inherit;
 	overflow: hidden;
 }
 
-.slide-card img {
-	width: 100%;
-	height: auto;
-	background: var(--host-bar);
+.slide-open {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
 }
 
-.slide-card span {
+/* The part of a picture that the crop leaves. The script gives it its shape. */
+.part {
+	display: block;
+	position: relative;
+	width: 100%;
+	background: var(--host-bar);
+	overflow: hidden;
+}
+
+.part img {
+	position: absolute;
+	max-width: none;
+}
+
+.pick {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	min-height: 44px;
 	padding: 0.5rem 0.75rem;
+	cursor: pointer;
+	user-select: none;
+}
+
+.pick .form-check-input {
+	flex: none;
+	margin: 0;
+}
+
+.is-left-out .part img,
+.is-left-out.part img {
+	opacity: 0.3;
 }
 
 .row-button:focus-visible,
-.slide-card:focus-visible {
+.slide-open:focus-visible {
 	outline: 2px solid var(--host-link);
 	outline-offset: -2px;
 }
 
-#slide-picture {
+#slide > .pick {
+	padding-inline: 0;
+}
+
+#slide-part {
 	align-self: center;
-	max-width: 100%;
-	height: auto;
+	width: min(100%, var(--part-width));
 	border-radius: var(--host-radius);
+}
+
+#export-state {
+	align-self: stretch;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.5rem;
+}
+
+#video-files {
+	align-self: stretch;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+#video-files li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+	padding: 0.5rem 1rem;
+}
+
+#video-files li + li {
+	border-top: 1px solid var(--host-border);
+}
+
+.file-about {
+	flex: 1 1 10rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* Cropping. All of the stage is on the screen, so that a box can be drawn in one go. */
+#crop-stage {
+	align-self: center;
+	position: relative;
+	width: min(100%, 70vh * var(--shape));
+	width: min(100%, 70dvh * var(--shape));
+	aspect-ratio: var(--shape);
 	background: var(--host-bar);
+	overflow: hidden;
+	touch-action: none;
+	user-select: none;
+}
+
+#crop-picture {
+	display: block;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+
+/* Black and white beside each other can be seen on every picture. */
+#crop-box {
+	position: absolute;
+	border: 2px solid #fff;
+	outline: 1px solid #000;
+	box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+}
+
+#crop-box:focus-visible {
+	border-color: var(--host-accent);
+}
+
+#crop-box i {
+	position: absolute;
+	width: 12px;
+	height: 12px;
+	background: #fff;
+	border: 1px solid #000;
+}
+
+#crop-box i:nth-child(odd) {
+	left: -2px;
+}
+
+#crop-box i:nth-child(even) {
+	right: -2px;
+}
+
+#crop-box i:nth-child(-n + 2) {
+	top: -2px;
+}
+
+#crop-box i:nth-child(n + 3) {
+	bottom: -2px;
+}
+
+#crop-stage.is-disabled {
+	cursor: not-allowed;
+	opacity: 0.6;
+}
+
+#crop-fields {
+	align-self: stretch;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+	gap: 0 1rem;
 }
 
 /* What a finger presses is 44 pixels in each direction. */
 @media (pointer: coarse) {
-	#slide-before,
-	#slide-after {
+	:is(#slide, #crop) .buttons .btn {
 		min-width: 44px;
+	}
+}
+
+/* What is said of the keyboard helps nobody without one. */
+@media (hover: none) {
+	.with-keys {
+		display: none;
 	}
 }

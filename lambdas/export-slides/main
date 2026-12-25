@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Turns the slides of a video into a PDF or a PowerPoint file, and saves it with the doc.
+
+It reads each picture of a slide in turn, cuts it if the doc has a crop, and puts it on a page. The
+new file is named in the doc before the one of the last export is deleted. Nothing but the pictures
+of one run is kept in memory, except that a PowerPoint file is held whole while it is written."""
+
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from datetime import datetime , timezone
+
+from PIL import Image
+
+import pictures
+from host import Failure , Host
+from pdf_file import Pdf
+from pptx_file import Pptx
+
+KINDS = {
+	"pdf": ( "application/pdf" , Pdf ) ,
+	"pptx": ( "application/vnd.openxmlformats-officedocument.presentationml.presentation" , Pptx ) ,
+}
+SIZES = ( "picture" , "16:9" , "4:3" , "a4" , "letter" )
+
+# The codes of a file that is not there.
+GONE = ( "no_file" , "not_found" )
+
+# How much of the whole each step takes.
+LOADING , WRITING = 0.85 , 0.95
+
+# The longest title and file name, in letters.
+LONGEST_TITLE , LONGEST_NAME = 200 , 100
+
+# What the host takes in a text, as in XML. Anything else goes.
+NOT_TEXT = re.compile( "[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]" )
+# What a file name cannot have, and the marks that turn the direction of the text around.
+NOT_NAME = re.compile( "[\\\\/:*?\"<>|\u202a-\u202e\u2066-\u2069]" )
+
+
+class Cancelled( Exception ):
+	"""Nobody wants the file any more."""
+
+
+class Run:
+	"""What the page sees of this."""
+
+	def __init__( self , host ):
+		self.host , self.told = host , 0.0
+
+	def tell( self , done , text ):
+		now = time.monotonic()
+		if now - self.told < 1:
+			return
+		self.told = now
+		self.host.send( "run.progress" , { "done": round( done , 3 ) , "text": text } )
+		if self.host.send( "run.cancelled" , {} )[ "cancelled" ]:
+			raise Cancelled
+
+
+def clock( seconds ):
+	"""A time as h:mm:ss, or m:ss if it is under an hour."""
+	seconds = int( seconds )
+	hours , rest = divmod( seconds , 3600 )
+	return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60}:{rest % 60:02}"
+
+
+def time_of( slide ):
+	at = slide.get( "at" )
+	return clock( at ) if pictures.number_of( at ) and 0 <= at < 10 ** 7 else None
+
+
+def title_of( data ):
+	"""The title for the inside of the file, in plain letters, or what is said when there is none."""
+	title = data.get( "title" )
+	title = title.encode( "utf-8" , "replace" ).decode() if isinstance( title , str ) else ""
+	title = " ".join( NOT_TEXT.sub( " " , title ).split() )[ :LONGEST_TITLE ].strip()
+	return title or "Slides"
+
+
+def name_of( title , kind ):
+	"""The name of the file: the title with nothing in it that a file system takes badly."""
+	name = " ".join( NOT_NAME.sub( "_" , title ).split() )[ :LONGEST_NAME ].strip( ". " )
+	return f"{name or 'Slides'}.{kind}"
+
+
+def slides_of( data ):
+	"""The slides that are wanted, in order. Those with no file are left out."""
+	left_out = data.get( "left_out" )
+	left_out = { name for name in left_out if isinstance( name , str ) } if isinstance( left_out , list ) else set()
+	found = data.get( "slides" )
+	found = [ slide for slide in found if isinstance( slide , dict ) ] if isinstance( found , list ) else []
+	return [ slide for slide in found if isinstance( slide.get( "file" ) , str ) and slide[ "file" ] not in left_out ]
+
+
+def entries_of( data ):
+	"""What the doc says of its exports: the entry of each kind that is an object."""
+	exports = data.get( "exports" )
+	return { kind: exports[ kind ] for kind in KINDS if isinstance( exports.get( kind ) , dict ) } if isinstance( exports , dict ) else {}
+
+
+def drop( host , file ):
+	"""Deletes a file for good. If it is not there, that is what is wanted, and another failure is
+	only noted, because the next export deletes it again."""
+	try:
+		host.send( "files.delete" , { "file": file , "for_good": True } )
+	except Failure as failure:
+		if failure.error[ "code" ] not in GONE:
+			print( f"could not delete a file: {failure.error[ 'code' ]}" , file=sys.stderr )
+
+
+def clean_up( host , doc , kind , named ):
+	"""Deletes the files of this kind that no export of the doc names, left behind by a run that was
+	stopped before the doc had them."""
+	after , found = None , []
+	while True:
+		page = host.send( "files.list" , { "collection": "videos" , "doc": doc } | ( { "after": after } if after else {} ) )
+		found += page[ "items" ]
+		after = page.get( "after" )
+		if not after:
+			break
+	for file in found:
+		if file.get( "type" ) == KINDS[ kind ][ 0 ] and file[ "id" ] not in named:
+			drop( host , file[ "id" ] )
+
+
+def load( host , name , path ):
+	try:
+		host.read_file( name , path , lambda done , size: None )
+	except Failure as failure:
+		if failure.error[ "code" ] not in GONE:
+			raise
+		raise Failure( 400 , "missing_picture" , "A picture of a slide is gone." ) from None
+
+
+def build( run , host , folder , chosen , options ):
+	"""Writes the file in `folder` and gives its path and how many pages it has."""
+	kind , size , title , box = options
+	path , deck = os.path.join( folder , f"slides.{kind}" ) , None
+	for number , slide in enumerate( chosen , 1 ):
+		run.tell( LOADING * ( number - 1 ) / len( chosen ) , "loading" )
+		source = os.path.join( folder , "picture" )
+		load( host , slide[ "file" ] , source )
+		picture = pictures.prepare( source , os.path.join( folder , "cut.jpg" ) , box )
+		if deck is None:
+			deck = KINDS[ kind ][ 1 ]( path , title , pictures.page_of( size , picture ) , len( chosen ) )
+		if kind == "pdf":
+			deck.add( picture )
+		else:
+			at = time_of( slide )
+			alt = f"Slide {number}, at {at}" if at else f"Slide {number}"
+			deck.add( picture , alt , f"Time in the video: {at}" if at else f"Slide {number}" )
+		for name in ( source , os.path.join( folder , "cut.jpg" ) ):
+			if os.path.exists( name ):
+				os.remove( name )
+	run.tell( LOADING , "writing" )
+	deck.finish()
+	return path
+
+
+def export( host , given , folder ):
+	doc , kind , size = given[ "video" ] , given.get( "kind" ) , given.get( "size" )
+	if not isinstance( doc , str ) or not doc:
+		raise Failure( 400 , "bad_video" , "The video has to be named by the ID of its doc." )
+	if kind not in KINDS:
+		raise Failure( 400 , "bad_kind" , "The kind has to be pdf or pptx." )
+	if size is None:
+		size = "picture"
+	if size not in SIZES:
+		raise Failure( 400 , "bad_size" , "The size has to be picture, 16:9, 4:3, a4 or letter." )
+	data = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+	if not isinstance( data , dict ):
+		data = {}
+	entries = entries_of( data )
+	named = { entry[ "file" ] for entry in entries.values() if isinstance( entry.get( "file" ) , str ) }
+	clean_up( host , doc , kind , named )
+	chosen = slides_of( data )
+	if not chosen:
+		raise Failure( 400 , "no_slides" , "There are no slides to export." )
+
+	run , title = Run( host ) , title_of( data )
+	path = build( run , host , folder , chosen , ( kind , size , title , pictures.read_crop( data.get( "crop" ) ) ) )
+	run.tell( WRITING , "writing" )
+	about = { "collection": "videos" , "doc": doc , "name": name_of( title , kind ) , "type": KINDS[ kind ][ 0 ] }
+	file = host.write_file( path , about )
+	entry = {
+		"file": file , "pages": len( chosen ) , "size": size ,
+		"made_at": datetime.now( timezone.utc ).strftime( "%Y-%m-%dT%H:%M:%SZ" ) ,
+	}
+	# Without an object for the exports there is no path into it.
+	field = f"/exports/{kind}" if isinstance( data.get( "exports" ) , dict ) or "exports" not in data else "exports"
+	value = entry if field != "exports" else entries | { kind: entry }
+	try:
+		host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": { field: value } } )
+	except Failure:
+		drop( host , file )
+		raise
+	# Only now that the doc names the new file, the old one belongs to nothing.
+	old = entries.get( kind , {} ).get( "file" )
+	if isinstance( old , str ) and old != file:
+		drop( host , old )
+	return { "file": file , "pages": len( chosen ) }
+
+
+def try_it( folder ):
+	"""Makes a PDF and a PowerPoint file of two pictures that it makes, to see that everything is there.
+	Without its date, the PDF is the same on every machine, and the answer has its SHA-256."""
+	made = []
+	for number , color in enumerate( ( ( 200 , 60 , 60 ) , ( 60 , 60 , 200 ) ) ):
+		path = os.path.join( folder , f"{number}.jpg" )
+		Image.new( "RGB" , ( 320 , 180 ) , color ).save( path , "JPEG" )
+		made.append( pictures.prepare( path , os.path.join( folder , "cut.jpg" ) , None ) )
+	page = pictures.page_of( "picture" , made[ 0 ] )
+	pdf , pptx = Pdf( os.path.join( folder , "a.pdf" ) , "Slides" , page , 2 ) , Pptx( os.path.join( folder , "a.pptx" ) , "Slides" , page , 2 )
+	for number , picture in enumerate( made , 1 ):
+		pdf.add( picture )
+		pptx.add( picture , f"Slide {number}" , f"Slide {number}" )
+	pdf.finish()
+	pptx.finish()
+	for name in ( "a.pdf" , "a.pptx" ):
+		if os.path.getsize( os.path.join( folder , name ) ) < 100:
+			raise Failure( 500 , "not_written" , "A file was not written." )
+	with open( os.path.join( folder , "a.pdf" ) , "rb" ) as file:
+		same = re.sub( rb"/CreationDate \([^)]*\)" , b"" , file.read() )
+	return { "pages": len( made ) , "pdf": hashlib.sha256( same ).hexdigest() }
+
+
+def main():
+	call = json.load( sys.stdin )
+	given , context = call[ "input" ] , call[ "context" ]
+	# On a machine for development there is no such disk.
+	scratch = "/scratch" if os.path.isdir( "/scratch" ) else None
+	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
+		try:
+			if isinstance( given , dict ) and "video" in given:
+				answer = { "result": export( Host( context ) , given , folder ) }
+			else:
+				answer = { "result": try_it( folder ) }
+		except Failure as failure:
+			answer = { "error": failure.error }
+		except Cancelled:
+			answer = { "result": { "pages": 0 } }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

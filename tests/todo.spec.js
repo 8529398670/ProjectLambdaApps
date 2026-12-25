@@ -5,7 +5,9 @@ const SIZES = { computer: { width: 1280 , height: 800 } , phone: { width: 375 , 
 
 const listOf = ( frame , id ) => frame.locator( `.list[data-list="${id}"]` );
 const titles = ( frame , id ) => listOf( frame , id ).locator( ".face-title" );
-const panelOf = ( frame ) => frame.locator( "#panel" );
+const panelOf = ( frame ) => frame.locator( "#panel > dialog" );
+const messageOf = ( frame ) => frame.locator( ".host-message" );
+const viewOf = ( frame ) => frame.evaluate( () => host.view );
 const docs = ( frame ) => frame.evaluate( () => host.docs.list( "cards" ).then( ( all ) => all.map( ( doc ) => doc.data ) ) );
 
 async function reload( page ) {
@@ -65,8 +67,8 @@ for ( const [ name , size ] of Object.entries( SIZES ) ) {
 		test( "sort a list" , async ( { owner } ) => {
 			let { frame } = await openBoard( owner , [ { title: "pears" , done: true } , { title: "Apples" } , { title: "milk" } , { title: "Aa" , list: "done" } ] );
 			const sort = async ( by ) => {
-				await listOf( frame , "todo" ).locator( "summary" ).click();
-				await frame.getByRole( "button" , { name: by } ).click();
+				await frame.getByRole( "button" , { name: "Sort To do" } ).click();
+				await frame.getByRole( "menuitem" , { name: by } ).click();
 			};
 			await sort( "By title" );
 			await expect( titles( frame , "todo" ) ).toHaveText( [ "Apples" , "milk" , "pears" ] );
@@ -90,21 +92,21 @@ async function saved( frame ) {
 	await expect.poll( order ).toBe( true );
 }
 
-const handleBeside = async ( title ) => {
-	const box = await title.locator( "xpath=.." ).locator( ".face-handle" ).boundingBox();
+const middleOf = async ( title ) => {
+	const box = await title.boundingBox();
 	return { x: box.x + box.width / 2 , y: box.y + box.height / 2 };
 };
 
-// The points of a drag from one card to just past the middle of another.
-async function pathOf( from , to ) {
-	const start = await handleBeside( from );
+// The points of a drag from one card to just past the middle of another, or before it.
+async function pathOf( from , to , part ) {
+	const start = await middleOf( from );
 	const box = await to.locator( "xpath=.." ).boundingBox();
-	const end = { x: box.x + box.width - 20 , y: box.y + box.height * 0.8 };
+	const end = { x: box.x + box.width - 20 , y: box.y + box.height * part };
 	return Array.from( { length: 21 } , ( _ , step ) => ( { x: start.x + ( end.x - start.x ) * step / 20 , y: start.y + ( end.y - start.y ) * step / 20 } ) );
 }
 
-async function drag( page , from , to ) {
-	const points = await pathOf( from , to );
+async function drag( page , from , to , part = 0.8 ) {
+	const points = await pathOf( from , to , part );
 	await page.mouse.move( points[ 0 ].x , points[ 0 ].y );
 	await page.mouse.down();
 	for ( const { x , y } of points ) {
@@ -123,8 +125,10 @@ test.describe( "by touch" , () => {
 		const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } , { title: "Eggs" , list: "doing" } ] );
 		const devtools = await owner.context().newCDPSession( owner );
 		const touch = ( type , points ) => devtools.send( "Input.dispatchTouchEvent" , { type , touchPoints: points } );
-		const start = await handleBeside( titles( frame , "todo" ).first() );
+		const start = await middleOf( titles( frame , "todo" ).first() );
 		await touch( "touchStart" , [ start ] );
+		// A finger that moves at once scrolls.
+		await owner.waitForTimeout( 600 );
 		for ( let step = 1; step <= 10; step++ ) await touch( "touchMove" , [ { x: start.x + step * 3 , y: start.y + step } ] );
 		// Held at the edge, the next list comes along.
 		const eggs = titles( frame , "doing" ).first();
@@ -149,10 +153,6 @@ test( "the panel moves and deletes a card" , async ( { owner } ) => {
 	await frame.getByLabel( "List" , { exact: true } ).selectOption( "Doing" );
 	await expect( titles( frame , "doing" ) ).toHaveText( [ "Eggs" , "Milk" ] );
 	await frame.getByRole( "button" , { name: "Delete card" } ).click();
-	await frame.getByRole( "button" , { name: "Keep" } ).click();
-	await expect( frame.getByRole( "button" , { name: "Delete card" } ) ).toBeFocused();
-	await frame.getByRole( "button" , { name: "Delete card" } ).click();
-	await frame.getByRole( "button" , { name: "Delete" , exact: true } ).click();
 	await expect( panelOf( frame ) ).toBeHidden();
 	await expect( owner ).toHaveURL( "/todo" );
 	await expect( titles( frame , "doing" ) ).toHaveText( [ "Eggs" ] );
@@ -207,9 +207,9 @@ test( "closing the panel undoes the step that opened it" , async ( { owner } ) =
 	// Opened and closed at once, the address ends at the board as well.
 	await frame.evaluate( () => {
 		document.querySelector( ".face-title" ).click();
-		document.getElementById( "panel-close" ).click();
+		document.querySelector( ".host-panel-close" ).click();
 		document.querySelector( ".face-title" ).click();
-		document.getElementById( "panel-close" ).click();
+		document.querySelector( ".host-panel-close" ).click();
 	} );
 	await frame.evaluate( () => host.go( "/" ) );
 	await expect( owner ).toHaveURL( "/todo" );
@@ -256,18 +256,15 @@ test( "a card that is not saved stays, with a message and a way to try again" , 
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
-	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved." );
+	await expect( messageOf( frame ) ).toContainText( "That was not saved." );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
 	await expect( frame.getByRole( "button" , { name: "Not saved. Try again" } ) ).toBeVisible();
-	await frame.getByRole( "button" , { name: "Close message" } ).click();
 
-	// In the panel the message can be pressed too.
+	// In the panel it is said too.
 	await titles( frame , "todo" ).first().click();
-	await frame.getByLabel( "Done" , { exact: true } ).check();
-	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved." );
-	await expect( frame.getByLabel( "Done" , { exact: true } ) ).not.toBeChecked();
-	await frame.getByRole( "button" , { name: "Close message" } ).click();
-	await expect( frame.getByRole( "alert" ) ).toBeHidden();
+	await frame.getByRole( "checkbox" , { name: "Done" } ).check();
+	await expect( panelOf( frame ).locator( ".host-message" ) ).toContainText( "That was not saved." );
+	await expect( frame.getByRole( "checkbox" , { name: "Done" } ) ).not.toBeChecked();
 } );
 
 test( "nothing is made of a card that was never saved" , async ( { owner } ) => {
@@ -276,11 +273,11 @@ test( "nothing is made of a card that was never saved" , async ( { owner } ) => 
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
-	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved, and the board cannot be read" );
+	await expect( messageOf( frame ) ).toContainText( "That was not saved, and the board cannot be read" );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
 	await owner.unroute( "**/_host/sealed" );
 	await frame.getByRole( "button" , { name: "Done: Bread" } ).click();
-	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved. The board shows" );
+	await expect( messageOf( frame ) ).toContainText( "That was not saved. The board shows" );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
 	expect( ( await docs( frame ) ).map( ( card ) => card.title ) ).toEqual( [ "Milk" ] );
 } );
@@ -290,10 +287,11 @@ test( "the message goes away once the board is read again" , async ( { owner } )
 	const comeBack = () => frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
 	await owner.route( "**/_host/sealed" , ( route ) => route.abort() );
 	await comeBack();
-	await expect( frame.getByRole( "alert" ) ).toContainText( "cannot be read" );
+	await expect( messageOf( frame ) ).toContainText( "cannot be read" );
 	await owner.unroute( "**/_host/sealed" );
 	await comeBack();
-	await expect( frame.getByRole( "alert" ) ).toBeHidden();
+	// Long before it would go by itself.
+	await expect( messageOf( frame ) ).toBeHidden( { timeout: 4000 } );
 } );
 
 test( "a board that cannot be read can be tried again" , async ( { owner } ) => {
@@ -301,7 +299,7 @@ test( "a board that cannot be read can be tried again" , async ( { owner } ) => 
 	await breakCalls( owner , "^docs\\." );
 	await owner.goto( "/todo" );
 	const frame = owner.frameLocator( "#frame-place iframe" );
-	await expect( frame.getByRole( "alert" ) ).toContainText( "cannot be read" );
+	await expect( frame.getByRole( "button" , { name: "Try again" } ) ).toBeVisible();
 	await mendCalls( owner );
 	await frame.getByRole( "button" , { name: "Try again" } ).click();
 	await expect( frame.locator( ".face-title" ) ).toHaveText( [ "Milk" ] );
@@ -310,7 +308,7 @@ test( "a board that cannot be read can be tried again" , async ( { owner } ) => 
 test( "a list is numbered again when there is no room between two cards" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" , order: 1 } , { title: "Bread" , order: 1.0000001 } , { title: "Eggs" , order: 5 } ] );
 	const calls = await callsOf( owner );
-	await drag( owner , titles( frame , "todo" ).last() , titles( frame , "todo" ).nth( 1 ) );
+	await drag( owner , titles( frame , "todo" ).last() , titles( frame , "todo" ).nth( 1 ) , 0.2 );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
 	await saved( frame );
 	expect( calls.filter( ( call ) => call.verb === "docs.batch" ) ).toHaveLength( 1 );
@@ -378,7 +376,7 @@ test.describe( "search" , () => {
 		const { frame } = await openBoard( owner , CARDS );
 		await fieldOf( frame ).fill( "bakery" );
 		await expect( all( frame ) ).toHaveCount( 2 );
-		await expect( frame.locator( ".face-handle" ).first() ).toBeHidden();
+		await expect( frame.locator( ".host-list-move" ).first() ).toBeHidden();
 		await drag( owner , titles( frame , "todo" ).first() , titles( frame , "todo" ).last() );
 		await expect( titles( frame , "todo" ) ).toHaveText( [ CARDS[ 0 ].title , "Milk" ] );
 
@@ -412,11 +410,11 @@ test.describe( "search" , () => {
 		const { frame } = await openBoard( owner , CARDS );
 		await breakCalls( owner , "^docs\\." );
 		await fieldOf( frame ).fill( "soap" );
-		await expect( frame.locator( "#message" ) ).toContainText( "could not be searched" );
+		await expect( messageOf( frame ) ).toContainText( "could not be searched" );
 		await mendCalls( owner );
 		await frame.getByRole( "button" , { name: "Try again" } ).click();
 		await expect( all( frame ) ).toHaveText( [ "Soap" ] );
-		await expect( frame.locator( "#message" ) ).toBeHidden();
+		await expect( messageOf( frame ) ).toBeHidden();
 	} );
 
 	test.describe( "on a phone" , () => {
@@ -490,7 +488,7 @@ test( "a note that cannot be saved stays, says so, and is saved when the line is
 	await titles( frame , "todo" ).click();
 	const note = frame.getByLabel( "Note" );
 	await note.fill( "half an hour of writing" );
-	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	// Reading works, and gives the old note.
 	await frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
 	await frame.getByLabel( "Title" ).focus();
@@ -498,23 +496,24 @@ test( "a note that cannot be saved stays, says so, and is saved when the line is
 	// The next change is tried at once.
 	await note.pressSequentially( " more" );
 	await expect( note ).toHaveValue( "half an hour of writing more" );
-	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	await mendCalls( owner );
 	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "half an hour of writing more" ] );
-	await expect( frame.locator( "#panel-note-failed" ) ).toBeHidden();
+	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeHidden();
 } );
 
-test( "a note that failed is told on the board when the panel is closed" , async ( { owner } ) => {
+test( "a note that failed is told on its card when the panel is closed" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
 	await breakCalls( owner , "^docs\\.(put|batch)$" );
 	await titles( frame , "todo" ).click();
 	await frame.getByLabel( "Note" ).fill( "kept" );
 	await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
-	await expect( frame.getByRole( "alert" ) ).toContainText( "A note is not saved yet" );
+	const again = frame.getByRole( "button" , { name: "Not saved. Try again" } );
+	await expect( again ).toBeVisible();
 	await mendCalls( owner );
-	await frame.getByRole( "button" , { name: "Try again" } ).click();
+	await again.click();
 	await expect.poll( () => noteOf( frame ) ).toEqual( [ "kept" ] );
-	await expect( frame.getByRole( "alert" ) ).toBeHidden();
+	await expect( again ).toBeHidden();
 } );
 
 test( "another device changes a note that is not being edited, and never one that was typed" , async ( { owner , context } ) => {
@@ -535,7 +534,7 @@ test( "another device changes a note that is not being edited, and never one tha
 	// What was typed is not saved, and nothing that is read replaces it.
 	await breakCalls( owner , "^docs\\.(put|batch)$" );
 	await note.fill( "typed here" );
-	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	await elsewhere( "again from another device" );
 	await owner.waitForTimeout( 500 );
 	await expect( note ).toHaveValue( "typed here" );
@@ -578,7 +577,6 @@ test( "a card that was not saved can be deleted without asking the host" , async
 	await frame.getByRole( "button" , { name: "Not saved. Try again" } ).waitFor();
 	await titles( frame , "todo" ).last().click();
 	await frame.getByRole( "button" , { name: "Delete card" } ).click();
-	await frame.getByRole( "button" , { name: "Delete" , exact: true } ).click();
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
 	await mendCalls( owner );
 	await frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
@@ -632,7 +630,6 @@ test( "the focus goes back to the card that the panel was opened from" , async (
 		await frame.getByRole( "button" , { name , exact: true } ).click();
 		await expect.poll( view ).toMatch( /^\/card\// );
 		await frame.getByRole( "button" , { name: "Delete card" } ).click();
-		await frame.getByRole( "button" , { name: "Delete" , exact: true } ).click();
 		await expect.poll( view ).toBe( "/" );
 		await expect( owner ).toHaveURL( "/todo" );
 	};
@@ -646,35 +643,147 @@ test( "the focus goes back to the card that the panel was opened from" , async (
 
 test( "Escape closes the sort menu and the focus goes back to its button" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	const menu = listOf( frame , "todo" ).locator( ".list-sort" );
-	await menu.locator( "summary" ).focus();
+	const [ button , item ] = [ frame.getByRole( "button" , { name: "Sort To do" } ) , frame.getByRole( "menuitem" , { name: "By title" } ) ];
+	await button.focus();
 	await owner.keyboard.press( "Enter" );
-	await expect( menu ).toHaveJSProperty( "open" , true );
-	await frame.getByRole( "button" , { name: "By title" } ).focus();
+	await expect( item ).toBeFocused();
 	await owner.keyboard.press( "Escape" );
-	await expect( menu ).toHaveJSProperty( "open" , false );
-	await expect( menu.locator( "summary" ) ).toBeFocused();
+	await expect( item ).toBeHidden();
+	await expect( button ).toBeFocused();
 } );
 
-test( "the arrow keys on the handle move a card by one place, and the handle keeps the focus" , async ( { owner } ) => {
-	let { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } , { title: "Eggs" } ] );
-	const handle = frame.getByRole( "button" , { name: /^Move Bread/ } );
-	await expect( handle ).toHaveAttribute( "aria-label" , /arrow/ );
-	await handle.focus();
-	await owner.keyboard.press( "ArrowUp" );
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Bread" , "Milk" , "Eggs" ] );
-	await expect( handle ).toBeFocused();
-	// There is no place above the first one.
-	await owner.keyboard.press( "ArrowUp" );
-	await owner.keyboard.press( "ArrowDown" );
-	await owner.keyboard.press( "ArrowDown" );
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
-	await owner.keyboard.press( "ArrowDown" );
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
-	await expect( handle ).toBeFocused();
+test( "every task with the keyboard alone" , async ( { owner , browserName } ) => {
+	test.skip( browserName === "webkit" , "Tab leaves out buttons there, unless a setting of Safari says otherwise" );
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Eggs" , list: "doing" } ] );
+	const press = async ( ...keys ) => { for ( const key of keys ) await owner.keyboard.press( key ); };
+	const button = ( name ) => frame.getByRole( "button" , { name , exact: true } );
+
+	// From the bar to the page, and add.
+	await press( "ControlOrMeta+/" , "n" );
+	await expect( frame.getByRole( "textbox" , { name: "Add a card to To do" } ) ).toBeFocused();
+	for ( const title of [ "Bread" , "Soap" ] ) {
+		await owner.keyboard.type( title );
+		await press( "Enter" );
+	}
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" , "Soap" ] );
+
+	// Move with the keys and with the menu.
+	await press( "Shift+Tab" , "Shift+Tab" );
+	await expect( button( "Soap" ) ).toBeFocused();
+	await press( "Shift+ArrowUp" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Soap" , "Bread" ] );
+	await expect( button( "Soap" ) ).toBeFocused();
+	await expect( owner.locator( "#announced" ) ).toHaveText( "Soap moved, 2 of 3" );
+	await press( "Shift+ArrowDown" );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" , "Soap" ] );
+	// There is no place below the last one, and no list before the first one.
+	await press( "Shift+ArrowDown" , "Shift+ArrowLeft" , "Shift+ArrowRight" );
+	await expect( titles( frame , "doing" ) ).toHaveText( [ "Eggs" , "Soap" ] );
+	await expect( button( "Soap" ) ).toBeFocused();
+	await press( "Tab" , "Enter" );
+	await expect( frame.getByRole( "menuitem" , { name: "Move up" } ) ).toBeFocused();
+	await press( "Enter" );
+	await expect( titles( frame , "doing" ) ).toHaveText( [ "Soap" , "Eggs" ] );
+	await expect( button( "Move Soap" ) ).toBeFocused();
+
+	// Tick off, and edit.
+	await press( "Shift+Tab" , "Shift+Tab" , "Space" );
+	await expect( button( "Done: Soap" ) ).toHaveAttribute( "aria-pressed" , "true" );
+	await press( "Tab" , "Enter" );
+	await expect.poll( () => viewOf( frame ) ).toMatch( /^\/card\// );
+	await press( "Tab" );
+	await expect( frame.getByLabel( "Title" ) ).toBeFocused();
+	await press( "ControlOrMeta+a" );
+	await owner.keyboard.type( "Shampoo" );
+	await press( "Tab" );
+	await owner.keyboard.type( "The green one" );
+	await press( "Escape" );
+	await expect.poll( () => viewOf( frame ) ).toBe( "/" );
+	await expect( titles( frame , "doing" ) ).toHaveText( [ "Shampoo" , "Eggs" ] );
+	await expect( button( "Shampoo" ) ).toBeFocused();
+
+	// Search.
+	await press( "/" );
+	await owner.keyboard.type( "green" );
+	await expect( frame.locator( ".face-title" ) ).toHaveText( [ "Shampoo" ] );
+	await press( "Escape" );
+	await expect( frame.locator( ".face-title" ) ).toHaveCount( 4 );
 	await saved( frame );
-	frame = await reload( owner );
-	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
+
+	// Delete, and undo.
+	await button( "Shampoo" ).focus();
+	await press( "Enter" );
+	await expect.poll( () => viewOf( frame ) ).toMatch( /^\/card\// );
+	await press( "Tab" , "Tab" , "Tab" , "Tab" , "Tab" );
+	await expect( button( "Delete card" ) ).toBeFocused();
+	await press( "Enter" );
+	await expect( titles( frame , "doing" ) ).toHaveText( [ "Eggs" ] );
+	await expect( button( "Eggs" ) ).toBeFocused();
+	await expect.poll( async () => ( await docs( frame ) ).length ).toBe( 3 );
+	await press( "ControlOrMeta+z" );
+	await expect( titles( frame , "doing" ) ).toHaveText( [ "Shampoo" , "Eggs" ] );
+	const after = await reload( owner );
+	await expect( titles( after , "doing" ) ).toHaveText( [ "Shampoo" , "Eggs" ] );
+	expect( ( await docs( after ) ).find( ( { title } ) => title === "Shampoo" ).note ).toBe( "The green one" );
+} );
+
+// Undo and history, for which the board has no code of its own
+
+test( "Undo in the message brings a deleted card back, and only that" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" , note: "Oat" } , { title: "Bread" } ] );
+	const undo = messageOf( frame ).getByRole( "button" , { name: "Undo" } );
+	const remove = async () => {
+		await titles( frame , "todo" ).first().click();
+		await expect.poll( () => viewOf( frame ) ).toMatch( /^\/card\// );
+		await frame.getByRole( "button" , { name: "Delete card" } ).click();
+		await expect( titles( frame , "todo" ) ).toHaveText( [ "Bread" ] );
+	};
+	await remove();
+	await undo.click();
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
+	expect( ( await docs( frame ) ).find( ( { title } ) => title === "Milk" ).note ).toBe( "Oat" );
+
+	// After another change it would take back that one, so the button is gone.
+	await remove();
+	await expect( undo ).toBeVisible();
+	const tick = frame.getByRole( "button" , { name: "Done: Bread" } );
+	await tick.click();
+	await expect( undo ).toBeHidden();
+	await expect.poll( async () => ( await docs( frame ) ).map( ( { done } ) => done ) ).toEqual( [ true ] );
+	await frame.evaluate( () => host.undo() );
+	await expect( tick ).toHaveAttribute( "aria-pressed" , "false" );
+	await frame.evaluate( () => host.undo() );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
+} );
+
+test( "a deletion that fails takes nothing else back" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
+	await titles( frame , "todo" ).first().click();
+	await breakCalls( owner , "^docs\\.(delete|put|batch)$" );
+	await frame.getByRole( "button" , { name: "Delete card" } ).click();
+	await expect( messageOf( frame ) ).toContainText( "That was not saved." );
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
+	await mendCalls( owner );
+	expect( await docs( frame ) ).toHaveLength( 2 );
+} );
+
+test( "the board opens after an undo of the first visit" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await frame.evaluate( () => host.docs.delete( "boards" , "main" ) );
+	await expect( titles( await reload( owner ) , "todo" ) ).toHaveText( [ "Milk" ] );
+} );
+
+test( "the board shows how it was" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+	await frame.getByRole( "button" , { name: "Done: Milk" } ).click();
+	await expect.poll( async () => ( await docs( frame ) )[ 0 ].done ).toBe( true );
+	await frame.evaluate( () => host.showHistory() );
+	// The newest one is the tick, and the one before it made the card.
+	await owner.locator( "#history dialog" ).getByRole( "button" , { name: /^Show how it was/ } ).nth( 1 ).click();
+	await expect( owner.locator( "#past" ) ).toBeVisible();
+	await owner.waitForFunction( () => !Frame.old && Frame.port );
+	const before = await frameOf( owner );
+	await expect( before.getByRole( "button" , { name: "Done: Milk" } ) ).toHaveAttribute( "aria-pressed" , "false" );
 } );
 
 test( "a note that waits behind a change that failed is still saved" , async ( { owner } ) => {
@@ -690,7 +799,7 @@ test( "a note that waits behind a change that failed is still saved" , async ( {
 		note.dispatchEvent( new Event( "input" ) );
 		note.blur();
 	} );
-	await expect( frame.locator( "#panel-note-failed" ) ).toBeVisible();
+	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	await mendCalls( owner );
 	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "waited" ] );
 } );

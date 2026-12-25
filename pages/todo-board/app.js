@@ -13,6 +13,8 @@ const BATCH = 500;
 
 const byId = ( id ) => document.getElementById( id );
 const panel = byId( "panel" );
+const message = byId( "message" );
+const board = byId( "board" );
 const titleField = byId( "panel-title" );
 const noteField = byId( "panel-note" );
 
@@ -57,7 +59,6 @@ function cardsIn( list ) {
 // Reading and saving
 
 let saving = 0;
-let dragging = false;
 let reading = false;
 // Whether the docs have to be read again.
 let stale = false;
@@ -66,7 +67,9 @@ let changes = 0;
 let failures = 0;
 let queue = Promise.resolve();
 
-const isBusy = () => saving > 0 || dragging;
+// The piece for lists marks the page while a card is dragged. Nothing is drawn then.
+const isDragging = () => document.documentElement.classList.contains( "host-list-drags" );
+const isBusy = () => saving > 0 || isDragging();
 
 // refresh reads the cards again. If something changes here in the meantime, what
 // it read is old, and it reads once more when that is over.
@@ -84,14 +87,14 @@ async function refresh() {
 				continue;
 			}
 			takeCards( docs );
-			if ( told === "message.not_read" ) hideMessage();
+			if ( told === "message.not_read" ) message.close();
 			if ( told === "message.not_saved_or_read" ) tell( "message.not_saved" );
 		}
 	} catch {
 		// The next change that is saved reads them.
 		stale = true;
 		const both = told === "message.not_saved" || told === "message.not_saved_or_read";
-		tell( both ? "message.not_saved_or_read" : "message.not_read" , start );
+		tell( both ? "message.not_saved_or_read" : "message.not_read" , "message.try_again" , start );
 	} finally {
 		reading = false;
 	}
@@ -117,7 +120,9 @@ function takeCards( docs ) {
 // other, so that a card is there before it is changed. After one that failed,
 // those waiting behind it are dropped too, because they may build on it. undo is called
 // for a change that was not saved, or dropped.
-function save( write , failed = "message.not_saved" , undo = null ) {
+function save( write , { failed = "message.not_saved" , undo = null } = {} ) {
+	// Its Undo would take back this change and not that one.
+	if ( told === "message.deleted" ) message.close();
 	saving++;
 	changes++;
 	const before = failures;
@@ -168,19 +173,31 @@ function create( id , card ) {
 			// Only the answer was lost before.
 			if ( error.code !== "id_taken" ) throw error;
 		}
-	} , "message.not_saved" , () => {
+	} , { undo: () => {
 		lost.set( id , card );
 		draw();
-	} );
+	} } );
 }
 
+// remove deletes a card. The host keeps it, so nobody is asked first, and Undo brings it back.
 function remove( id ) {
 	cards.delete( id );
 	typed.delete( id );
 	unwritten.delete( id );
 	// It was never saved, so there is nothing to delete.
 	if ( lost.delete( id ) ) return draw();
-	save( () => host.docs.delete( "cards" , id ) );
+	let isDeleted = true;
+	const write = async () => {
+		// An undo leads to where the change was made, and that is the board. The address follows a
+		// moment after the panel has closed.
+		for ( let left = 40; left > 0 && host.view === viewOf( id ); left-- ) await new Promise( ( resolve ) => { setTimeout( resolve , 25 ); } );
+		await host.docs.delete( "cards" , id );
+	};
+	save( write , { undo: () => { isDeleted = false; } } );
+	tell( "message.deleted" , "message.undo" , async () => {
+		await queue;
+		if ( isDeleted ) await host.undo();
+	} );
 }
 
 // move puts a card at a place in a list, counted without the card itself.
@@ -215,7 +232,7 @@ function sort( list , by ) {
 		const docs = [ { collection: "cards" , where: { field: "list" , op: "is" , value: list } , change: true } ];
 		await host.call( "lambdas/sort-list" , { list , by } , { docs } );
 		stale = true;
-	} , "message.not_sorted" );
+	} , { failed: "message.not_sorted" } );
 }
 
 // Search
@@ -229,7 +246,6 @@ async function search() {
 	const mine = ++searches;
 	const text = searchField.value.trim();
 	const ids = new Set();
-	setDragging();
 	try {
 		let cursor;
 		while ( text ) {
@@ -240,36 +256,26 @@ async function search() {
 			if ( !cursor ) break;
 		}
 	} catch {
-		if ( mine === searches ) tell( "message.not_searched" , search );
-		showHandles();
+		if ( mine === searches ) tell( "message.not_searched" , "message.try_again" , search );
 		return;
 	}
-	if ( told === "message.not_searched" ) hideMessage();
+	if ( told === "message.not_searched" ) message.close();
 	found = text ? ids : null;
 	draw();
 	if ( found ) showFound();
 }
 
-// A card can be dragged only while all of them are there, or it would land between two
-// that are not next to each other.
-function setDragging() {
-	const isSearching = searchField.value.trim() !== "";
-	for ( const { sortable } of lists ) sortable.option( "disabled" , isSearching );
-}
-
-// showHandles takes the handles away during a search. It is not part of setDragging,
-// because with many cards it takes long enough to hold up the question to the host.
-function showHandles() {
-	document.body.classList.toggle( "is-searching" , searchField.value.trim() !== "" );
+// nearestList is the one that a phone shows, or the first one where there is room for all.
+function nearestList() {
+	const left = byId( "lists" ).getBoundingClientRect().left;
+	const away = ( { section } ) => Math.abs( section.getBoundingClientRect().left - left );
+	return lists.reduce( ( one , other ) => away( other ) < away( one ) ? other : one );
 }
 
 // showFound goes to the first list with a card in it, if a phone shows one without any.
 function showFound() {
-	const left = byId( "lists" ).getBoundingClientRect().left;
-	const away = ( { section } ) => Math.abs( section.getBoundingClientRect().left - left );
-	const nearest = lists.reduce( ( one , other ) => away( other ) < away( one ) ? other : one );
-	const first = lists.find( ( { box } ) => box.children.length > 0 );
-	if ( first && nearest.box.children.length === 0 ) first.section.scrollIntoView( { block: "nearest" , inline: "nearest" } );
+	const first = lists.find( ( { box } ) => box.items.length > 0 );
+	if ( first && nearestList().box.items.length === 0 ) first.section.scrollIntoView( { block: "nearest" , inline: "nearest" } );
 }
 
 function emptySearch() {
@@ -288,36 +294,14 @@ byId( "search-empty" ).addEventListener( "click" , () => {
 
 // Message
 
-let again = null;
-// The name of the text that is shown, or null.
+// The name of the text that was shown last, or null.
 let told = null;
 
-// tell shows what went wrong. With a function, it also has a button to try again.
-function tell( text , retry = null ) {
+// tell shows a text for a while, with a button if there is something to do.
+function tell( text , button = null , run = null ) {
 	told = text;
-	again = retry;
-	byId( "message-text" ).textContent = host.text( text );
-	byId( "message-again" ).hidden = !retry;
-	byId( "message" ).hidden = false;
-	placeMessage();
+	message.show( host.text( text ) , button ? { button: host.text( button ) , run } : {} );
 }
-
-function hideMessage() {
-	told = null;
-	byId( "message" ).hidden = true;
-}
-
-// Nothing outside of an open panel can be pressed.
-function placeMessage() {
-	const place = panel.open ? panel : document.body;
-	if ( byId( "message" ).parentElement !== place ) place.prepend( byId( "message" ) );
-}
-
-byId( "message-close" ).addEventListener( "click" , hideMessage );
-byId( "message-again" ).addEventListener( "click" , () => {
-	hideMessage();
-	again?.();
-} );
 
 // Board
 
@@ -327,22 +311,8 @@ function makeList( id , name ) {
 	section.dataset.list = id;
 	find( ".list-name" ).textContent = name;
 
-	const menu = find( ".list-sort" );
-	find( "summary" ).setAttribute( "aria-label" , host.text( "list.sort" , { name } ) );
-	for ( const button of menu.querySelectorAll( "[data-by]" ) ) {
-		button.addEventListener( "click" , () => {
-			menu.open = false;
-			// The button that was pressed is hidden now.
-			find( "summary" ).focus();
-			sort( id , button.dataset.by );
-		} );
-	}
-	menu.addEventListener( "keydown" , ( event ) => {
-		if ( event.key !== "Escape" || !menu.open ) return;
-		event.stopPropagation();
-		menu.open = false;
-		find( "summary" ).focus();
-	} );
+	find( ".list-sort > button" ).setAttribute( "aria-label" , host.text( "list.sort" , { name } ) );
+	for ( const button of section.querySelectorAll( "[data-by]" ) ) button.addEventListener( "click" , () => sort( id , button.dataset.by ) );
 
 	const field = find( ".list-add input" );
 	field.placeholder = host.text( "list.add" );
@@ -360,55 +330,48 @@ function makeList( id , name ) {
 	} );
 
 	box.dataset.list = id;
-	const sortable = Sortable.create( box , {
-		group: "cards",
-		handle: ".face-handle",
-		draggable: ".face",
-		ghostClass: "is-place",
-		animation: 150,
-		// Its own drawing of the drag works by touch too.
-		forceFallback: true,
-		fallbackOnBody: true,
-		fallbackTolerance: 3,
-		// Holding a card at the edge goes on to the next list.
-		scrollSensitivity: 60,
-		onStart() {
-			dragging = true;
-			document.body.classList.add( "is-dragging" );
-		},
-		onEnd( { item , from , to , oldIndex , newIndex } ) {
-			dragging = false;
-			document.body.classList.remove( "is-dragging" );
-			const moved = from !== to || oldIndex !== newIndex;
-			if ( moved ) move( item.dataset.card , to.dataset.list , [ ...to.children ].indexOf( item ) );
-			else if ( stale ) refresh();
-		},
+	box.setAttribute( "aria-label" , name );
+	box.addEventListener( "move" , ( event ) => {
+		const { item , to , before } = event.detail;
+		// Between two cards that a search shows there can be others.
+		if ( searchField.value.trim() ) return event.preventDefault();
+		const others = to.items.filter( ( other ) => other !== item );
+		move( item.dataset.card , to.dataset.list , before ? others.indexOf( before ) : others.length );
 	} );
-	return { id , name , section , box , sortable , count: find( ".list-count" ) };
+	return { id , name , section , box , field , count: find( ".list-count" ) };
 }
+
+// What was read during a drag is drawn after it.
+for ( const end of [ "pointerup" , "pointercancel" , "blur" ] ) addEventListener( end , () => setTimeout( () => { if ( stale ) refresh(); } ) );
 
 function makeFace( id ) {
 	const face = byId( "card-template" ).content.cloneNode( true ).firstElementChild;
 	face.dataset.card = id;
 	face.querySelector( ".face-tick" ).addEventListener( "click" , () => change( id , { done: !cards.get( id ).done } ) );
-	face.querySelector( ".face-title" ).addEventListener( "click" , () => go( `/card/${id}` ) );
-	face.querySelector( ".face-retry span" ).textContent = host.text( "card.retry" );
-	face.querySelector( ".face-retry" ).addEventListener( "click" , () => create( id , cards.get( id ) ) );
-	face.querySelector( ".face-handle" ).addEventListener( "keydown" , ( event ) => step( id , event ) );
+	face.querySelector( ".face-title" ).addEventListener( "click" , () => showView( viewOf( id ) ) );
+	face.querySelector( ".face-retry" ).addEventListener( "click" , () => { if ( lost.has( id ) ) create( id , cards.get( id ) ); else saveNotes(); } );
 	return face;
 }
 
-// step moves a card by one place in its list with the arrow keys. Drawing it again takes the
-// focus from the handle, so the handle gets it back.
-function step( id , event ) {
-	const by = { ArrowUp: -1 , ArrowDown: 1 }[ event.key ];
-	if ( !by || found || dragging ) return;
-	event.preventDefault();
-	const { list } = cards.get( id );
-	const place = cardsIn( list ).findIndex( ( one ) => one.id === id ) + by;
-	if ( place < 0 || place >= cardsIn( list ).length ) return;
-	move( id , list , place );
-	faces.get( id ).querySelector( ".face-handle" ).focus();
+// The card that has the focus, or null.
+const focusedFace = () => document.activeElement?.closest( ".face" ) ?? null;
+
+// step moves the card with the focus by one place, or to the end of a list beside its own. The
+// same button in it keeps the focus.
+function step( { by = 0 , aside = 0 } ) {
+	const face = focusedFace();
+	if ( !face || found ) return;
+	const focused = document.activeElement;
+	const from = lists.findIndex( ( { box } ) => box.contains( face ) );
+	const to = lists[ from + aside ]?.box;
+	const { items } = lists[ from ].box;
+	const place = items.indexOf( face ) + by;
+	if ( !to || place < 0 || place >= items.length ) return;
+	// Going down, it is still in the list itself.
+	const before = aside ? null : items[ by > 0 ? place + 1 : place ] ?? null;
+	lists[ from ].box.move( face , to , before );
+	focused.focus();
+	face.scrollIntoView( { block: "nearest" , inline: "nearest" } );
 }
 
 function drawFace( id , card ) {
@@ -418,11 +381,10 @@ function drawFace( id , card ) {
 	const title = titleOf( card );
 	face.classList.toggle( "is-done" , done );
 	face.querySelector( ".face-title span" ).textContent = title;
-	const handle = face.querySelector( ".face-handle" );
-	handle.title = host.text( "card.drag" , { title } );
-	handle.setAttribute( "aria-label" , host.text( "card.drag" , { title } ) );
-	face.classList.toggle( "is-lost" , lost.has( id ) );
-	face.querySelector( ".face-retry" ).hidden = !lost.has( id );
+	face.dataset.name = title;
+	const isLost = lost.has( id ) || unwritten.has( id );
+	face.classList.toggle( "is-lost" , isLost );
+	face.querySelector( ".face-retry" ).hidden = !isLost;
 	const tick = face.querySelector( ".face-tick" );
 	tick.setAttribute( "aria-pressed" , String( done ) );
 	tick.setAttribute( "aria-label" , host.text( "card.tick" , { title } ) );
@@ -437,26 +399,20 @@ function draw() {
 		const wanted = cardsIn( list.id ).filter( shows ).map( ( { id , card } ) => drawFace( id , card ) );
 		count += wanted.length;
 		list.count.textContent = wanted.length;
-		const there = list.box.children;
+		const there = list.box.items;
 		// Putting an element in again takes the focus from it.
 		const same = there.length === wanted.length && wanted.every( ( face , index ) => face === there[ index ] );
 		if ( !same ) list.box.replaceChildren( ...wanted );
 	}
-	setDragging();
-	showHandles();
+	// A card can be moved only while all of them are there, or it would land between two that are
+	// not next to each other.
+	for ( const { box } of lists ) box.toggleAttribute( "disabled" , found !== null );
 	byId( "search-empty" ).hidden = found === null;
 	const says = found ? host.text( "search.found" , { count } ) : "";
 	if ( byId( "search-found" ).textContent !== says ) byId( "search-found" ).textContent = says;
 	for ( const id of faces.keys() ) if ( !cards.has( id ) ) faces.delete( id );
 	if ( open !== null ) fillPanel();
 }
-
-// An open menu closes when something else is pressed.
-document.addEventListener( "click" , ( event ) => {
-	for ( const menu of document.querySelectorAll( ".list-sort[open]" ) ) {
-		if ( !menu.contains( event.target ) ) menu.open = false;
-	}
-} );
 
 // Panel
 
@@ -516,22 +472,24 @@ function writeNote( id ) {
 		writing.delete( id );
 		if ( typed.has( id ) && typed.get( id ) !== text ) writeNote( id );
 		showNoteState();
-	} , "message.not_saved" , () => {
+	} , { undo: () => {
 		// A change before this one failed, so it was dropped and not tried.
 		writing.delete( id );
 		unwritten.add( id );
 		noteTimer = setTimeout( saveNotes , AGAIN );
 		showNoteState();
-	} );
+	} } );
 }
 
-// showNoteState says that a note is not saved, beside the note while it is open, or as a
-// message on the board.
+// showNoteState says that a note is not saved, beside the note while it is open, and on each card.
 function showNoteState() {
-	const isOpenOne = open !== null && unwritten.has( open );
-	byId( "panel-note-failed" ).hidden = !isOpenOne;
-	if ( unwritten.size > 0 && !isOpenOne ) tell( "message.note_not_saved" , saveNotes );
-	else if ( unwritten.size === 0 && told === "message.note_not_saved" ) hideMessage();
+	const text = open !== null && unwritten.has( open ) ? host.text( "panel.note_failed" ) : "";
+	const field = byId( "panel-note-field" );
+	if ( field.error !== text ) {
+		field.error = text;
+		if ( text ) host.announce( text ).catch( () => {} );
+	}
+	for ( const [ id , card ] of cards ) if ( unwritten.has( id ) !== faces.get( id )?.classList.contains( "is-lost" ) ) drawFace( id , card );
 }
 
 function saveFields() {
@@ -548,52 +506,27 @@ function saveFields() {
 	change( open , fields );
 }
 
-function askBeforeDeleting( asking ) {
-	byId( "panel-delete" ).hidden = asking;
-	byId( "panel-sure" ).hidden = !asking;
-	if ( asking ) byId( "panel-delete-no" ).focus();
-}
+const viewOf = ( id ) => `/card/${id}`;
 
+// showView opens the panel for the card in the address. Closing it is up to the panel.
 function showView( view ) {
-	saveFields();
 	const id = view.match( /^\/card\/([^/]+)$/ )?.[ 1 ] ?? null;
-	if ( id === open ) return;
-	const before = open;
+	if ( id === null || id === open ) return;
+	// One that is open is closed by this, and what was typed in it is saved.
+	panel.show( view );
 	open = id;
-	if ( id === null ) {
-		panel.close();
-		faces.get( before )?.querySelector( ".face-title" ).focus();
-	} else {
-		shown.clear();
-		// Nothing of the card before may count as typed for this one.
-		document.activeElement?.blur();
-		fillPanel();
-		askBeforeDeleting( false );
-		if ( !panel.open ) panel.showModal();
-	}
+	shown.clear();
+	fillPanel();
 	showNoteState();
-	placeMessage();
 }
 
-// go shows a view and puts it in the address.
-function go( view , options ) {
-	showView( view );
-	// Without it only the address is wrong.
-	host.go( view , options ).catch( () => {} );
-}
-
-// Escape and the buttons close the panel, and then the address has to follow. Back
-// changed it already.
-const closePanel = () => { if ( open !== null ) go( "/" , { back: true } ); };
-// The event comes a moment after the panel closed, and a card can be open again by then.
-panel.addEventListener( "close" , () => { if ( !panel.open ) closePanel(); } );
-byId( "panel-close" ).addEventListener( "click" , closePanel );
-byId( "panel-to-board" ).addEventListener( "click" , closePanel );
-// Next to the panel.
-panel.addEventListener( "pointerdown" , ( event ) => {
-	const { left , right , top , bottom } = panel.getBoundingClientRect();
-	const inside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
-	if ( event.target === panel && !inside ) closePanel();
+panel.addEventListener( "close" , () => {
+	const id = open;
+	saveFields();
+	open = null;
+	showNoteState();
+	// Safari gives a button no focus when it is pressed, so the panel does not know it.
+	faces.get( id )?.querySelector( ".face-title" ).focus();
 } );
 
 titleField.addEventListener( "change" , saveFields );
@@ -604,22 +537,18 @@ titleField.addEventListener( "keydown" , ( event ) => {
 	// Enter also ends a word that an input method is still putting together.
 	if ( event.key !== "Enter" || event.isComposing ) return;
 	event.preventDefault();
-	closePanel();
+	panel.close();
 } );
 byId( "panel-done" ).addEventListener( "change" , ( event ) => change( open , { done: event.target.checked } ) );
 byId( "panel-list" ).addEventListener( "change" , ( event ) => move( open , event.target.value , cardsIn( event.target.value ).length ) );
-byId( "panel-delete" ).addEventListener( "click" , () => askBeforeDeleting( true ) );
-byId( "panel-delete-no" ).addEventListener( "click" , () => {
-	askBeforeDeleting( false );
-	byId( "panel-delete" ).focus();
-} );
-byId( "panel-delete-yes" ).addEventListener( "click" , () => {
+byId( "panel-delete" ).addEventListener( "click" , () => {
 	const id = open;
 	// The card the focus goes to when this one is gone.
 	const face = faces.get( id );
+	const list = lists.find( ( { box } ) => box === face?.parentElement );
 	const next = face?.nextElementSibling ?? face?.previousElementSibling;
-	const target = next?.querySelector( ".face-title" ) ?? lists.find( ( { box } ) => box === face?.parentElement )?.section.querySelector( ".list-add input" );
-	closePanel();
+	const target = next?.querySelector( ".face-title" ) ?? list?.field;
+	panel.close();
 	remove( id );
 	// Focusing at once breaks the next press in Safari.
 	requestAnimationFrame( () => target?.focus() );
@@ -641,12 +570,21 @@ async function getBoard() {
 	};
 	try {
 		await host.docs.create( "boards" , board , { id: BOARD } );
-		return board;
 	} catch ( error ) {
-		// Another tab was faster.
+		// Before the first visit there was none, and nothing can be made in the past.
+		if ( error.code === "in_the_past" ) return board;
 		if ( error.code !== "id_taken" ) throw error;
-		return get();
+		try {
+			// Another tab was faster.
+			return await get();
+		} catch ( error ) {
+			if ( error.code !== "not_found" ) throw error;
+			// An undo of the first visit deleted it.
+			await host.docs.restore( "boards" , BOARD );
+			return get();
+		}
 	}
+	return board;
 }
 
 function drawBoard( board ) {
@@ -660,26 +598,28 @@ function drawBoard( board ) {
 // start also runs again after it failed.
 async function start() {
 	if ( lists.length > 0 ) return refresh();
+	board.state = "loading";
 	try {
-		const [ board , docs ] = await Promise.all( [ getBoard() , host.docs.list( "cards" ) ] );
+		const [ data , docs ] = await Promise.all( [ getBoard() , host.docs.list( "cards" ) ] );
 		// A second start was faster.
 		if ( lists.length > 0 ) return;
-		drawBoard( board );
+		drawBoard( data );
 		takeCards( docs );
+		board.state = "";
 		showView( host.view );
 		document.documentElement.dataset.started = "yes";
-	} catch {
-		tell( "message.not_read" , start );
+	} catch ( error ) {
+		board.fail( error );
 	}
 }
 
 await host.ready;
-byId( "message-close" ).setAttribute( "aria-label" , host.text( "message.close" ) );
-byId( "panel-close" ).setAttribute( "aria-label" , host.text( "panel.close" ) );
 searchField.placeholder = host.text( "search.field" );
 searchField.setAttribute( "aria-label" , host.text( "search.field" ) );
 byId( "search-empty" ).setAttribute( "aria-label" , host.text( "search.empty" ) );
 host.on( "view" , ( view ) => { if ( lists.length > 0 ) showView( view ); } );
+host.onChange( refresh );
+board.addEventListener( "retry" , start );
 // The host does not tell a page yet when a doc changes.
 document.addEventListener( "visibilitychange" , () => {
 	if ( document.hidden ) saveNotes();
@@ -688,3 +628,19 @@ document.addEventListener( "visibilitychange" , () => {
 // Leaving the page is not always a blur.
 addEventListener( "pagehide" , saveNotes );
 await start();
+
+// The list of the card with the focus gets the new one, or else the one that is seen first.
+function addHere() {
+	const face = focusedFace();
+	( lists.find( ( { box } ) => face && box.contains( face ) ) ?? ( lists.length > 0 ? nearestList() : null ) )?.field.focus();
+}
+
+const SHORTCUTS = {
+	add: [ "n" , addHere ],
+	search: [ "/" , () => searchField.focus() ],
+	up: [ "Shift+ArrowUp" , () => step( { by: -1 } ) ],
+	down: [ "Shift+ArrowDown" , () => step( { by: 1 } ) ],
+	left: [ "Shift+ArrowLeft" , () => step( { aside: -1 } ) ],
+	right: [ "Shift+ArrowRight" , () => step( { aside: 1 } ) ],
+};
+for ( const [ id , [ keys , run ] ] of Object.entries( SHORTCUTS ) ) await host.shortcuts.add( { id , keys , run } );

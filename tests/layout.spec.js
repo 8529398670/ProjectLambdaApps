@@ -2,7 +2,7 @@
 // leaves a picture of every screen in test-results/.
 import { breakCalls , checkOf , expect , frameOf , LONG , mendCalls , openBoard , SIZES , test } from "./board.js";
 
-const BOARD = { also: ".face" , column: ".list" , scrolls: ".list-cards" , menu: ".list-sort-menu" };
+const BOARD = { also: ".face" , column: ".list" , scrolls: ".list-cards, [role=menu]" , menu: "[role=menu]" };
 
 for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 	test.describe( `on ${name}` , () => {
@@ -14,9 +14,12 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			const { frame } = await openBoard( owner , cards );
 			await frame.locator( ".face" ).first().waitFor();
 			await check( "board" );
-			await frame.locator( ".list-sort summary" ).first().click();
+			await frame.locator( ".list-sort > button" ).first().click();
 			await check( "sort-menu" );
-			await frame.locator( ".list-sort summary" ).first().click();
+			await owner.keyboard.press( "Escape" );
+			await frame.locator( ".host-list-move" ).nth( 1 ).click();
+			await check( "move-menu" );
+			await owner.keyboard.press( "Escape" );
 			await frame.locator( "#search-field" ).fill( "title" );
 			await frame.locator( "#search-empty" ).waitFor();
 			await check( "search" );
@@ -25,10 +28,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "last-list" );
 			await frame.locator( ".list" ).first().evaluate( ( list ) => list.scrollIntoView() );
 			await frame.locator( ".face-title" ).first().click();
-			await frame.locator( "#panel" ).waitFor();
+			await frame.locator( "#panel > dialog" ).waitFor();
 			await check( "panel" );
 			await frame.locator( "#panel-delete" ).click();
-			await check( "panel-delete" );
+			await frame.locator( ".host-message" ).waitFor();
+			await check( "deleted" );
 		} );
 	} );
 }
@@ -49,14 +53,14 @@ for ( const [ name , viewport ] of Object.entries( { phone: { width: 360 , heigh
 			await field.press( "Enter" );
 			await frame.locator( ".face-retry:not([hidden])" ).waitFor();
 			await check( "board" );
-			for ( const target of [ ".face-tick" , ".face-handle" , ".face-retry:not([hidden])" ] ) {
+			for ( const target of [ ".face-tick" , ".face .host-list-move" , ".face-retry:not([hidden])" ] ) {
 				const box = await frame.locator( target ).first().boundingBox();
 				expect( Math.min( box.width , box.height ) , target ).toBeGreaterThanOrEqual( 44 );
 			}
 			await owner.goto( `/todo/card/${ids[ 2 ]}` );
 			const again = await frameOf( owner );
 			await again.locator( "#panel-note" ).fill( "A note" );
-			await again.locator( "#panel-note-failed" ).waitFor();
+			await again.locator( "#panel-note-field .host-field-error" ).waitFor();
 			await check( "note-not-saved" );
 			await mendCalls( owner );
 		} );

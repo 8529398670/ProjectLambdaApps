@@ -1,13 +1,21 @@
 // Videos, each a doc with its file and the slides that were found in it. The list is the view "/",
-// a video is "/video/<id>", and one of its slides "/video/<id>/<number>".
+// a video is "/video/<id>", one of its slides "/video/<id>/<number>", and the part that all of them
+// show is chosen in "/video/<id>/crop".
+import { cropOf , cut , shapeOf , showPart , stageOf } from "./crop.js";
 
 const byId = ( id ) => document.getElementById( id );
-const LAMBDA = "lambdas/find-slides";
+const FIND = "lambdas/find-slides";
+const EXPORT = "lambdas/export-slides";
+const KINDS = [ "pdf" , "pptx" ];
+const page = byId( "page" );
+const message = byId( "message" );
 
 // Any page or lambda can write a doc, so a field can be missing or have another type.
 const titleOf = ( video ) => String( video.data.title ?? "" ).trim() || host.text( "list.untitled" );
 const fileOf = ( video ) => typeof video.data.file === "string" ? video.data.file : "";
 const slidesOf = ( video ) => Array.isArray( video.data.slides ) ? video.data.slides.filter( ( slide ) => typeof slide?.file === "string" ) : null;
+const leftOutOf = ( video ) => new Set( Array.isArray( video.data.left_out ) ? video.data.left_out : [] );
+const exportOf = ( video , kind ) => typeof video.data.exports?.[ kind ]?.file === "string" ? video.data.exports[ kind ] : null;
 
 // The host only says in which second a doc was made, and many videos can come at once.
 const addedAt = ( video ) => Date.parse( video.data.added_at ) || Date.parse( video.created_at );
@@ -18,68 +26,116 @@ function timeOf( slide ) {
 	return [ ...hours ? [ hours , String( minutes ).padStart( 2 , "0" ) ] : [ minutes ] , String( rest ).padStart( 2 , "0" ) ].join( ":" );
 }
 
+// countOf says how many slides are used, and of how many if some are left out.
+function countOf( video ) {
+	const [ slides , leftOut ] = [ slidesOf( video ) , leftOutOf( video ) ];
+	const used = slides.filter( ( { file } ) => !leftOut.has( file ) ).length;
+	return used === slides.length ? host.text( "state.slides" , { slides: used } ) : host.text( "state.slides_of" , { slides: used , all: slides.length } );
+}
+
 // Messages
 
-let again = null;
+// The name of the text that was shown last.
+let told = "";
 
-// tell shows what went wrong, with a button if there is something to do again.
-function tell( name , work = null ) {
-	again = work;
-	byId( "message-text" ).textContent = host.text( name );
-	byId( "message-again" ).hidden = !work;
-	byId( "message" ).hidden = false;
+function tell( name , { button , run , values } = {} ) {
+	told = name;
+	message.show( host.text( name , values ) , run ? { button: host.text( button ) , run } : {} );
 }
 
-function hideMessage() {
-	byId( "message" ).hidden = true;
-}
+const tellAgain = ( name , run ) => tell( name , { button: "message.try_again" , run } );
 
-byId( "message-again" ).addEventListener( "click" , () => { hideMessage(); again(); } );
-byId( "message-close" ).addEventListener( "click" , hideMessage );
+// Saving
+
+let changes = 0;
+let queue = Promise.resolve( true );
+
+// save writes a change that the page shows already, one after the other. It gives whether that
+// worked. If not, the page shows again what the host has.
+async function save( write , failed = "message.not_changed" , run = null ) {
+	// Its Undo would take back this change and not that one.
+	if ( told === "message.deleted" ) message.close();
+	changes++;
+	const done = queue.then( write ).then( () => true , () => false );
+	queue = done;
+	if ( await done ) return true;
+	tell( failed , { button: "message.try_again" , run } );
+	show();
+	return false;
+}
 
 // What happens to each video now
 
-// By the ID of a video: how much of it this page has sent, and how its job is, with state, done,
-// text and error.
+// By the ID of a video: how much of it this page has sent, and how its two kinds of jobs are, with
+// state, done, text and error.
 const uploads = new Map();
-const jobs = new Map();
+const finds = new Map();
+const exports = new Map();
 const watched = new Set();
+// The last search in each video that is over and whose slides were read. One can be over and the
+// slides not there, such as after an undo.
+const known = new Map();
+
+// Nothing else may change a video while its slides are exported.
+const isBusy = ( id ) => exports.has( id ) && !exports.get( id ).error;
+const percentOf = ( job ) => Math.floor( job.done * 100 );
 
 // stateOf says it in words, with percent while something goes on.
 function stateOf( video ) {
-	if ( uploads.has( video.id ) ) return { text: host.text( "state.uploading" ) , percent: uploads.get( video.id ) };
+	if ( uploads.has( video.id ) ) return { text: host.text( "state.uploading" ) , percent: uploads.get( video.id ).percent };
 	if ( !fileOf( video ) ) return { text: host.text( "state.stopped" ) , canChoose: true };
-	const job = jobs.get( video.id );
+	const job = finds.get( video.id );
 	if ( job?.state === "waiting" ) return { text: host.text( "state.waiting" ) , percent: 0 };
-	if ( job?.state === "running" ) return { text: host.text( `state.${job.text}` ) || host.text( "state.looking" ) , percent: Math.floor( job.done * 100 ) };
-	const slides = slidesOf( video );
-	if ( slides ) return { text: host.text( "state.slides" , { slides: slides.length } ) };
+	if ( job?.state === "running" ) return { text: host.text( `state.${job.text}` ) || host.text( "state.looking" ) , percent: percentOf( job ) };
+	if ( slidesOf( video ) ) return { text: countOf( video ) };
 	if ( job?.error ) return { text: host.text( "state.failed" ) , failed: job.error , canFind: true };
 	return { text: host.text( "state.ready" ) , canFind: true };
 }
 
-// watch follows the newest job of a video to its end, also one that began before this page.
-async function watch( id ) {
+const isOver = ( { state } ) => ![ "waiting" , "running" ].includes( state );
+
+async function newestJob( id , lambda ) {
+	const { items } = await host.jobs( { doc: { collection: "videos" , id } , limit: 20 } );
+	// The host puts the name of the repo in front.
+	return items.find( ( job ) => `/${job.lambda}`.endsWith( `/${lambda}` ) );
+}
+
+// follow keeps `all` up to date with a job until its end, and gives its result, or null if someone
+// cancelled it. An error of the job is kept there too.
+async function follow( all , id , job , draw ) {
+	const about = { id: job.id , state: job.state , done: 0 , text: "loading" };
+	let isCancelled = job.state === "cancelled";
+	if ( !isOver( job ) ) all.set( id , about );
+	draw( id );
+	try {
+		if ( !isOver( job ) ) for await ( const event of host.follow( job.id ) ) {
+			if ( event.kind === "state" && !isOver( event ) ) about.state = event.state;
+			if ( event.kind === "state" && event.state === "cancelled" ) isCancelled = true;
+			if ( event.kind === "progress" ) Object.assign( about , { state: "running" , done: event.done , text: event.text } );
+			draw( id );
+		}
+		// It throws the error of a job that failed.
+		const result = isCancelled ? null : await host.result( job.id );
+		all.delete( id );
+		return result;
+	} catch ( error ) {
+		all.set( id , { state: "failed" , error: error.message } );
+		return null;
+	}
+}
+
+// watchFind follows the newest search in a video, also one that began before this page.
+async function watchFind( id ) {
 	if ( watched.has( id ) ) return;
 	watched.add( id );
 	try {
-		const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id } , limit: 1 } );
-		if ( !last ) return;
-		if ( [ "waiting" , "running" ].includes( last.state ) ) {
-			const job = { state: last.state , done: 0 , text: "loading" };
-			jobs.set( id , job );
-			drawState( id );
-			for await ( const event of host.follow( last.id ) ) {
-				if ( event.kind === "state" && [ "waiting" , "running" ].includes( event.state ) ) job.state = event.state;
-				if ( event.kind === "progress" ) Object.assign( job , { state: "running" , done: event.done , text: event.text } );
-				drawState( id );
-			}
-		}
-		// It throws the error of a job that failed.
-		await host.result( last.id );
-		jobs.delete( id );
-	} catch ( error ) {
-		jobs.set( id , { state: "failed" , error: error.message } );
+		const last = await newestJob( id , FIND );
+		if ( !last || known.get( id ) === last.id ) return;
+		await follow( finds , id , last , drawState );
+		known.set( id , last.id );
+	} catch {
+		// Without an answer nothing is known of a job, and the page offers to look again.
+		return;
 	} finally {
 		watched.delete( id );
 	}
@@ -87,24 +143,28 @@ async function watch( id ) {
 }
 
 async function find( id ) {
+	finds.delete( id );
 	try {
-		await host.start( LAMBDA , { video: id } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+		await host.start( FIND , { video: id } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
 	} catch {
-		tell( "message.not_started" , () => find( id ) );
+		tellAgain( "message.not_started" , () => find( id ) );
 		return;
 	}
-	await watch( id );
+	await watchFind( id );
 }
 
 // upload sends the file of a video, and has its slides found after that.
 async function upload( id , file ) {
 	if ( uploads.has( id ) ) return;
-	uploads.set( id , 0 );
+	const stop = new AbortController();
+	uploads.set( id , { percent: 0 , stop } );
 	drawState( id );
 	try {
 		const { id: name } = await host.files.put( "videos" , id , file , {
+			signal: stop.signal,
 			onProgress: ( { sent , size } ) => {
-				uploads.set( id , Math.floor( sent / Math.max( 1 , size ) * 100 ) );
+				if ( !uploads.has( id ) ) return;
+				uploads.get( id ).percent = Math.floor( sent / Math.max( 1 , size ) * 100 );
 				drawState( id );
 			},
 		} );
@@ -112,7 +172,7 @@ async function upload( id , file ) {
 	} catch {
 		uploads.delete( id );
 		drawState( id );
-		tell( "message.not_uploaded" );
+		if ( !stop.signal.aborted ) tell( "message.not_uploaded" );
 		return;
 	}
 	uploads.delete( id );
@@ -123,7 +183,7 @@ async function upload( id , file ) {
 const isVideo = ( file ) => file.type.startsWith( "video/" ) || /\.(mkv|avi|m4v|mov|mp4|webm)$/i.test( file.name );
 
 async function add( files ) {
-	hideMessage();
+	message.close();
 	for ( const file of files ) {
 		if ( !isVideo( file ) ) {
 			tell( "message.not_video" );
@@ -145,57 +205,94 @@ async function add( files ) {
 // was read last, by its ID.
 let shown = 0;
 let videos = new Map();
-// The video and the slide that are open.
+// Those that are being deleted.
+const removed = new Set();
+// The view on the screen, with the video that is open, its slide, and whether it is cropped.
+let drawn = null;
 let open = null;
 let number = 0;
+let isCropping = false;
 
+// read gives the videos that a view needs, once everything that was changed here is saved.
+async function read( id ) {
+	for ( ;; ) {
+		await queue;
+		const before = changes;
+		const all = id ? ( await host.docs.get( "videos" , [ id ] ) ).items : await host.docs.list( "videos" );
+		if ( changes === before ) return all.filter( ( video ) => !removed.has( video.id ) );
+	}
+}
+
+// show draws the view that is open. It changes what is there already, so it is also for docs that
+// have changed.
 async function show() {
 	const mine = ++shown;
-	const [ , id , place ] = host.view.match( /^\/video\/([^/]+)(?:\/([0-9]+))?$/ ) ?? [];
+	const { view } = host;
+	const [ , id , place ] = view.match( /^\/video\/([^/]+)(?:\/([0-9]+|crop))?$/ ) ?? [];
+	if ( drawn !== null && view !== drawn ) stage.finish();
 	try {
-		if ( id ) {
-			const { items } = await host.docs.get( "videos" , [ id ] );
-			if ( mine !== shown ) return;
-			for ( const video of items ) videos.set( id , video );
-			if ( items.length === 0 ) videos.delete( id );
-		} else {
-			const all = await host.docs.list( "videos" );
-			if ( mine !== shown ) return;
-			videos = new Map( all.map( ( video ) => [ video.id , video ] ) );
-		}
+		const all = await read( id );
+		if ( mine !== shown ) return;
+		if ( !id ) videos = new Map( all.map( ( video ) => [ video.id , video ] ) );
+		else if ( all.length === 0 ) videos.delete( id );
+		else videos.set( id , all[ 0 ] );
 	} catch {
-		if ( mine === shown ) tell( "message.not_read" , show );
+		if ( mine !== shown ) return;
+		if ( drawn === view ) tellAgain( "message.not_read" , show );
+		else page.fail( { message: host.text( "message.not_read" ) } );
 		return;
 	}
+	if ( told === "message.not_read" ) message.close();
+	const before = { view: drawn , number , isCropping , open };
+	drawn = view;
 	open = id ?? null;
 	const slides = id && videos.has( id ) ? slidesOf( videos.get( id ) ) ?? [] : [];
-	number = place && slides[ place - 1 ] ? Number( place ) : 0;
+	isCropping = place === "crop" && slides.length > 0;
+	number = slides[ place - 1 ] ? Number( place ) : 0;
+	page.state = "";
 	byId( "list" ).hidden = Boolean( id );
-	byId( "video" ).hidden = !id || number > 0;
+	byId( "video" ).hidden = !id || number > 0 || isCropping;
 	byId( "slide" ).hidden = number === 0;
+	byId( "crop" ).hidden = !isCropping;
+	if ( number === 0 ) release( byId( "slide-picture" ) );
+	if ( !isCropping ) release( byId( "crop-picture" ) );
 	if ( !id ) drawList();
-	else if ( number > 0 ) await drawSlide();
+	else if ( number > 0 ) drawSlide();
+	else if ( isCropping ) drawCrop();
 	else drawVideo();
-	for ( const video of videos.values() ) if ( fileOf( video ) && !slidesOf( video ) && !jobs.get( video.id )?.error ) watch( video.id );
+	if ( before.view !== null && before.view !== view ) focusAfter( before );
+	for ( const video of videos.values() ) if ( fileOf( video ) && !slidesOf( video ) && !finds.get( video.id )?.error ) watchFind( video.id );
+	if ( slides.length > 0 ) watchExport( id );
+}
+
+// focusAfter goes on where the person was, if what had the focus is not on the screen any more.
+function focusAfter( before ) {
+	const { activeElement } = document;
+	if ( !document.hasFocus() || activeElement && activeElement !== document.body && activeElement.checkVisibility() ) return;
+	let target = document.querySelector( "main:not([hidden]) h1" );
+	if ( !open && before.open ) target = rows.get( before.open ) ?? target;
+	if ( open && !byId( "video" ).hidden && before.isCropping ) target = byId( "video-crop" );
+	if ( open && !byId( "video" ).hidden && before.number > 0 ) target = byId( "video-slides" ).children[ before.number - 1 ]?.querySelector( ".slide-open" ) ?? target;
+	target.focus();
 }
 
 async function go( view , options ) {
-	hideMessage();
+	message.close();
 	await host.go( view , options );
 	await show();
 }
 
 // readAgain gets a video that a job or an upload has changed.
 async function readAgain( id ) {
-	try {
-		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
-		if ( !video || !videos.has( id ) ) return;
-		videos.set( id , video );
-		drawState( id );
-		if ( open === id && number === 0 ) drawVideo();
-	} catch {
-		tell( "message.not_read" , show );
-	}
+	if ( id === open || open === null ) return show();
+}
+
+// arrange puts these elements into another one, and touches nothing if they are there already.
+function arrange( parent , elements ) {
+	if ( elements.length === parent.children.length && elements.every( ( element , at ) => element === parent.children[ at ] ) ) return;
+	const { activeElement } = document;
+	parent.replaceChildren( ...elements );
+	if ( activeElement !== document.activeElement && parent.contains( activeElement ) ) activeElement.focus( { preventScroll: true } );
 }
 
 // drawState changes only what is said of a video, wherever that is on the screen.
@@ -203,10 +300,12 @@ function drawState( id ) {
 	const video = videos.get( id );
 	if ( !video ) return;
 	const { text , percent , failed , canChoose = false , canFind = false } = stateOf( video );
-	const row = byId( "list-videos" ).querySelector( `[data-id="${CSS.escape( id )}"] .row-state` );
-	if ( row ) row.textContent = percent === undefined ? text : host.text( "list.progress" , { text , percent } );
+	const row = rows.get( id );
+	if ( row ) row.querySelector( ".row-state" ).textContent = percent === undefined ? text : host.text( "list.progress" , { text , percent } );
 	if ( open !== id ) return;
-	byId( "video-state-text" ).textContent = canChoose ? host.text( "video.choose_hint" ) : text;
+	const said = canChoose ? host.text( "video.choose_hint" ) : slidesOf( video )?.length === 0 && percent === undefined ? host.text( "video.none" ) : text;
+	// The same text again would be read out again.
+	if ( byId( "video-state-text" ).textContent !== said ) byId( "video-state-text" ).textContent = said;
 	byId( "video-progress" ).hidden = percent === undefined;
 	byId( "video-progress" ).value = percent ?? 0;
 	byId( "video-progress" ).setAttribute( "aria-label" , text );
@@ -218,18 +317,24 @@ function drawState( id ) {
 
 // The list
 
+const rows = new Map();
+
 function drawList() {
 	const all = [ ...videos.values() ].sort( ( a , b ) => addedAt( b ) - addedAt( a ) );
-	byId( "list-videos" ).replaceChildren( ...all.map( ( video ) => {
+	for ( const id of rows.keys() ) if ( !videos.has( id ) ) rows.delete( id );
+	for ( const { id } of all ) {
+		if ( rows.has( id ) ) continue;
 		const row = byId( "row" ).content.firstElementChild.cloneNode( true );
-		row.dataset.id = video.id;
-		row.querySelector( ".row-title" ).textContent = titleOf( video );
-		row.addEventListener( "click" , () => go( `/video/${video.id}` ) );
-		return row;
-	} ) );
+		row.addEventListener( "click" , () => go( `/video/${id}` ) );
+		rows.set( id , row );
+	}
+	arrange( byId( "list-videos" ) , all.map( ( { id } ) => rows.get( id ) ) );
 	byId( "list-videos" ).hidden = all.length === 0;
 	byId( "list-empty" ).hidden = all.length > 0;
-	for ( const { id } of all ) drawState( id );
+	for ( const video of all ) {
+		rows.get( video.id ).querySelector( ".row-title" ).textContent = titleOf( video );
+		drawState( video.id );
+	}
 }
 
 // What the file that is chosen next is for: a video that is there, or a new one.
@@ -244,7 +349,7 @@ function choose( id ) {
 byId( "list-add" ).addEventListener( "click" , () => choose( null ) );
 byId( "choose" ).addEventListener( "change" , ( { target } ) => {
 	if ( target.files.length === 0 ) return;
-	hideMessage();
+	message.close();
 	if ( chosenFor ) upload( chosenFor , target.files[ 0 ] );
 	else add( [ ...target.files ] );
 } );
@@ -261,137 +366,434 @@ document.addEventListener( "drop" , ( event ) => {
 
 // Pictures
 
-// The address of each picture that is on the screen now.
-let addresses = [];
-
-function dropPictures() {
-	observer.disconnect();
-	for ( const address of addresses ) URL.revokeObjectURL( address );
-	addresses = [];
+// release gives back the memory of the picture that an element shows.
+function release( picture ) {
+	if ( picture.src ) URL.revokeObjectURL( picture.src );
+	picture.removeAttribute( "src" );
+	delete picture.dataset.file;
 }
 
 async function load( picture , file , size ) {
-	const mine = addresses;
-	const { blob } = await host.files.get( file , { size } );
-	// Another view can be open by now.
-	if ( mine !== addresses ) return;
-	addresses.push( picture.src = URL.createObjectURL( blob ) );
+	if ( picture.dataset.file === file ) return;
+	release( picture );
+	picture.dataset.file = file;
+	try {
+		const { blob } = await host.files.get( file , { size } );
+		// It can be for another one by now.
+		if ( picture.dataset.file === file ) picture.src = URL.createObjectURL( blob );
+	} catch {
+		if ( picture.dataset.file !== file ) return;
+		release( picture );
+		tellAgain( "message.not_shown" , show );
+	}
 }
 
-// The pictures of a long lecture are read once they come near the screen.
+// The pictures of a long lecture are read once they come near the screen. In a frame the margin only
+// counts if the root is named.
 const observer = new IntersectionObserver( ( entries ) => {
 	for ( const { target , isIntersecting } of entries ) {
 		if ( !isIntersecting ) continue;
 		observer.unobserve( target );
-		load( target , target.dataset.file , "small" ).catch( () => tell( "message.not_shown" , show ) );
+		load( target , target.closest( ".slide-card" ).dataset.slide , "small" );
 	}
-} , { rootMargin: "400px" } );
-
-function shape( picture , slide ) {
-	const [ width , height ] = [ Number( slide.width ) || 16 , Number( slide.height ) || 9 ];
-	Object.assign( picture , { width , height } );
-}
+} , { root: document , rootMargin: "400px" } );
 
 // One video
 
+// The card of each slide of one video, by its file.
+const cards = new Map();
+let cardsOf = null;
+
+function dropCard( file ) {
+	const picture = cards.get( file ).querySelector( "img" );
+	observer.unobserve( picture );
+	release( picture );
+	cards.delete( file );
+}
+
+function cardOf( file ) {
+	if ( cards.has( file ) ) return cards.get( file );
+	const card = byId( "card" ).content.firstElementChild.cloneNode( true );
+	card.dataset.slide = file;
+	const place = () => slidesOf( videos.get( open ) ).findIndex( ( slide ) => slide.file === file );
+	card.querySelector( ".slide-open" ).addEventListener( "click" , () => go( `/video/${open}/${place() + 1}` ) );
+	card.querySelector( "input" ).addEventListener( "change" , ( { target } ) => pickAt( place() , target.checked ) );
+	// Firefox does nothing for a press with Shift on the text of a check box.
+	card.querySelector( ".pick" ).addEventListener( "click" , ( event ) => {
+		if ( !event.shiftKey || event.target.matches( "input" ) ) return;
+		event.preventDefault();
+		card.querySelector( "input" ).click();
+	} );
+	cards.set( file , card );
+	return card;
+}
+
 function drawVideo() {
 	const video = videos.get( open );
-	dropPictures();
 	byId( "video-there" ).hidden = !video;
 	byId( "video-missing" ).hidden = Boolean( video );
 	if ( !video ) return;
 	byId( "video-title" ).textContent = titleOf( video );
-	const slides = slidesOf( video );
-	byId( "video-slides" ).replaceChildren( ...( slides ?? [] ).map( ( slide , at ) => {
-		const card = byId( "card" ).content.firstElementChild.cloneNode( true );
+	const slides = slidesOf( video ) ?? [];
+	const files = new Set( slides.map( ( { file } ) => file ) );
+	for ( const file of [ ...cards.keys() ] ) if ( cardsOf !== open || !files.has( file ) ) dropCard( file );
+	if ( cardsOf !== open ) lastPicked = -1;
+	cardsOf = open;
+	arrange( byId( "video-slides" ) , [ ...files ].map( cardOf ) );
+	const crop = cropOf( video.data.crop );
+	for ( const [ at , slide ] of slides.entries() ) {
+		const card = cards.get( slide.file );
+		const values = { number: at + 1 , time: timeOf( slide ) };
 		const picture = card.querySelector( "img" );
-		shape( picture , slide );
-		picture.dataset.file = slide.file;
-		card.querySelector( "span" ).textContent = timeOf( slide );
-		card.setAttribute( "aria-label" , host.text( "video.slide" , { number: at + 1 , time: timeOf( slide ) } ) );
-		card.addEventListener( "click" , () => go( `/video/${video.id}/${at + 1}` ) );
-		observer.observe( picture );
-		return card;
-	} ) );
+		showPart( card.querySelector( ".part" ) , slide , crop );
+		if ( picture.dataset.file !== slide.file ) observer.observe( picture );
+		card.querySelector( ".slide-time" ).textContent = values.time;
+		card.querySelector( ".slide-open" ).setAttribute( "aria-label" , host.text( "video.slide" , values ) );
+		card.querySelector( "input" ).setAttribute( "aria-label" , host.text( "video.pick" , values ) );
+	}
+	for ( const name of [ "video-hint" , "video-export" , "video-crop" ] ) byId( name ).hidden = slides.length === 0;
+	drawPicks();
+	drawFiles();
+	drawExport( open );
 	drawState( open );
-	if ( slides?.length === 0 ) byId( "video-state-text" ).textContent = host.text( "video.none" );
 }
+
+// Which slides are used
+
+let lastPicked = -1;
+let hasShift = false;
+for ( const name of [ "keydown" , "keyup" , "pointerdown" ] ) document.addEventListener( name , ( event ) => { hasShift = event.shiftKey; } , true );
+addEventListener( "blur" , () => { hasShift = false; } );
+
+function drawPicks() {
+	const video = videos.get( open );
+	if ( !video ) return;
+	const leftOut = leftOutOf( video );
+	for ( const [ file , card ] of cards ) {
+		const field = card.querySelector( "input" );
+		field.checked = !leftOut.has( file );
+		field.disabled = isBusy( open );
+		card.classList.toggle( "is-left-out" , leftOut.has( file ) );
+	}
+	if ( number === 0 ) return;
+	const isLeftOut = leftOut.has( slidesOf( video )[ number - 1 ].file );
+	byId( "slide-pick" ).checked = !isLeftOut;
+	byId( "slide-pick" ).disabled = isBusy( open );
+	byId( "slide-part" ).classList.toggle( "is-left-out" , isLeftOut );
+}
+
+// pickAt uses a slide or leaves it out. With Shift it does the same with all of them from the one
+// that was changed before.
+function pickAt( at , isUsed ) {
+	const video = videos.get( open );
+	const from = hasShift && lastPicked >= 0 && number === 0 ? lastPicked : at;
+	const leftOut = leftOutOf( video );
+	const files = slidesOf( video )
+		.slice( Math.min( from , at ) , Math.max( from , at ) + 1 )
+		.map( ( { file } ) => file )
+		.filter( ( file ) => leftOut.has( file ) === isUsed );
+	lastPicked = at;
+	if ( isBusy( open ) ) tell( "message.busy" );
+	else if ( files.length > 0 ) {
+		for ( const file of files ) if ( isUsed ) leftOut.delete( file ); else leftOut.add( file );
+		video.data.left_out = [ ...leftOut ];
+		const { id } = video;
+		save( () => isUsed ? host.docs.removeFromList( "videos" , id , "left_out" , files ) : host.docs.addToList( "videos" , id , "left_out" , files , { skip_present: true } ) );
+	}
+	drawPicks();
+	drawState( open );
+}
+
+// togglePick is for the shortcut: the slide that is open, or the one with the focus.
+function togglePick() {
+	if ( !open || isCropping ) return;
+	const card = document.activeElement?.closest( ".slide-card" );
+	const field = number > 0 ? byId( "slide-pick" ) : card?.querySelector( "input" );
+	if ( !field ) return;
+	const at = number > 0 ? number - 1 : [ ...byId( "video-slides" ).children ].indexOf( card );
+	pickAt( at , !field.checked );
+	// With all slides on the screen, the line above them says it.
+	if ( number > 0 ) host.announce( countOf( videos.get( open ) ) );
+}
+
+byId( "slide-pick" ).addEventListener( "change" , ( { target } ) => pickAt( number - 1 , target.checked ) );
+
+// Exporting
+
+const nameOf = ( kind ) => host.text( `export.${kind}` );
+
+function drawExport( id ) {
+	if ( id !== open ) return;
+	const job = exports.get( id );
+	const [ state , cancel , start ] = [ byId( "export-state" ) , byId( "export-cancel" ) , byId( "video-export" ) ];
+	const hadFocus = document.hasFocus() && ( document.activeElement === cancel || document.activeElement === start );
+	state.hidden = !isBusy( id );
+	start.disabled = isBusy( id );
+	byId( "export-failed" ).hidden = !job?.error;
+	byId( "export-failed" ).textContent = job?.error ?? "";
+	if ( isBusy( id ) ) {
+		const text = host.text( `export.${job.state === "running" ? job.text : "waiting"}` ) || host.text( "export.loading" );
+		if ( byId( "export-text" ).textContent !== text ) byId( "export-text" ).textContent = text;
+		byId( "export-progress" ).value = percentOf( job );
+		byId( "export-progress" ).setAttribute( "aria-label" , text );
+	}
+	// The button that was pressed is gone now.
+	if ( hadFocus ) ( isBusy( id ) ? cancel : start ).focus();
+	drawPicks();
+	if ( isCropping ) drawCropBusy();
+}
+
+// What the rows of the files show now.
+let filesShown = "";
+
+function drawFiles() {
+	const video = videos.get( open );
+	const all = KINDS.map( ( kind ) => ( { kind , made: exportOf( video , kind ) } ) ).filter( ( { made } ) => made );
+	byId( "video-files" ).hidden = all.length === 0;
+	const now = JSON.stringify( [ open , all ] );
+	if ( now === filesShown ) return;
+	filesShown = now;
+	const format = new Intl.DateTimeFormat( undefined , { dateStyle: "medium" , timeStyle: "short" , timeZone: host.me.time_zone } );
+	byId( "video-files" ).replaceChildren( ...all.map( ( { kind , made } ) => {
+		const row = byId( "file" ).content.firstElementChild.cloneNode( true );
+		const at = new Date( made.made_at );
+		const time = Number.isNaN( at.getTime() ) ? "?" : format.format( at );
+		row.querySelector( ".file-about" ).textContent = host.text( "export.file" , { kind: nameOf( kind ) , pages: Number( made.pages ) || "?" , time } );
+		row.querySelector( "button" ).setAttribute( "aria-label" , host.text( "export.save_kind" , { kind: nameOf( kind ) } ) );
+		row.querySelector( "button" ).addEventListener( "click" , () => saveExport( video , kind ) );
+		return row;
+	} ) );
+}
+
+async function saveExport( video , kind ) {
+	try {
+		await host.saveFile( exportOf( video , kind ).file , `${titleOf( video )}.${kind}` );
+	} catch ( error ) {
+		// After an undo the video can name a file that a newer one has replaced.
+		tell( [ "no_file" , "not_found" ].includes( error.code ) ? "message.no_file" : "message.file_not_saved" );
+	}
+}
+
+async function askExport() {
+	const video = videos.get( open );
+	if ( !open || !video || number > 0 || isCropping || !slidesOf( video )?.length || byId( "export" ).isOpen ) return;
+	if ( isBusy( open ) ) return tell( "message.busy" );
+	const leftOut = leftOutOf( video );
+	if ( slidesOf( video ).every( ( { file } ) => leftOut.has( file ) ) ) return tell( "message.no_slides" );
+	byId( "export-count" ).textContent = countOf( video );
+	if ( !await byId( "export" ).show() || open !== video.id ) return;
+	await startExport( video.id , { kind: byId( "export-kind" ).value , size: byId( "export-size" ).value } );
+}
+
+async function startExport( id , options ) {
+	message.close();
+	// From here on nothing is written to the doc, and what was written before has to be there.
+	exports.set( id , { state: "waiting" , done: 0 } );
+	drawExport( id );
+	await queue;
+	let job;
+	try {
+		job = await host.start( EXPORT , { video: id , ...options } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+	} catch {
+		exports.delete( id );
+		drawExport( id );
+		tellAgain( "message.not_exported" , () => startExport( id , options ) );
+		return;
+	}
+	if ( exports.get( id ).isUnwanted ) host.cancel( job ).catch( () => {} );
+	await followExport( id , { id: job , state: "waiting" } );
+}
+
+async function followExport( id , job ) {
+	const result = await follow( exports , id , job , drawExport );
+	drawExport( id );
+	await readAgain( id );
+	const video = videos.get( id );
+	const kind = video && result?.file && KINDS.find( ( kind ) => exportOf( video , kind )?.file === result.file );
+	if ( kind ) tell( "export.ready" , { values: { kind: nameOf( kind ) } , button: "export.save" , run: () => saveExport( video , kind ) } );
+}
+
+// watchExport finds an export again that began before this page.
+async function watchExport( id ) {
+	const key = `export ${id}`;
+	if ( isBusy( id ) || watched.has( key ) ) return;
+	watched.add( key );
+	try {
+		const last = await newestJob( id , EXPORT );
+		if ( last && !isOver( last ) && !isBusy( id ) ) await followExport( id , last );
+	} catch {
+		// It is only not shown.
+	} finally {
+		watched.delete( key );
+	}
+}
+
+byId( "video-export" ).addEventListener( "click" , askExport );
+byId( "export-cancel" ).addEventListener( "click" , () => {
+	const job = exports.get( open );
+	// Without an ID it is only just being started.
+	if ( job?.id ) host.cancel( job.id ).catch( () => {} );
+	else if ( job ) job.isUnwanted = true;
+} );
 
 byId( "video-back" ).addEventListener( "click" , () => go( "/" , { back: true } ) );
 byId( "video-choose" ).addEventListener( "click" , () => choose( open ) );
-byId( "video-find" ).addEventListener( "click" , () => {
-	jobs.delete( open );
-	find( open );
-} );
+byId( "video-find" ).addEventListener( "click" , () => find( open ) );
 
+// remove deletes a video. The host keeps it, so nobody is asked first, and Undo brings it back.
 async function remove( id ) {
-	try {
-		const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id } , limit: 1 } );
-		if ( [ "waiting" , "running" ].includes( last?.state ) ) await host.cancel( last.id );
+	removed.add( id );
+	uploads.get( id )?.stop.abort();
+	// An undo leads to where the change was made, and that is the list.
+	if ( open === id ) await go( "/" , { back: true } );
+	else show();
+	const done = save( async () => {
 		try {
+			const { items } = await host.jobs( { doc: { collection: "videos" , id } , limit: 20 } );
+			for ( const job of items ) if ( !isOver( job ) ) await host.cancel( job.id );
 			await host.docs.delete( "videos" , id );
 		} catch ( error ) {
 			// An earlier try may have worked, and only its answer was lost.
 			if ( error.code !== "not_found" ) throw error;
+		} finally {
+			removed.delete( id );
 		}
-		if ( host.view === `/video/${id}` ) await go( "/" , { back: true } );
-		else await show();
-	} catch {
-		tell( "message.not_deleted" , () => remove( id ) );
-	}
+	} , "message.not_deleted" , () => remove( id ) );
+	tell( "message.deleted" , { button: "message.undo" , run: async () => { if ( await done ) await host.undo(); } } );
 }
 
-byId( "video-delete" ).addEventListener( "click" , async () => {
-	const id = open;
-	const texts = { yes: host.text( "video.delete_yes" ) , no: host.text( "video.delete_no" ) };
-	const isYes = await host.ask( host.text( "video.delete_question" ) , texts );
-	// The answer can come after the person went somewhere else, and is not about that.
-	if ( isYes && host.view === `/video/${id}` ) await remove( id );
-} );
+byId( "video-delete" ).addEventListener( "click" , () => remove( open ) );
 
 // One slide
 
-async function drawSlide() {
-	const slides = slidesOf( videos.get( open ) );
+function drawSlide() {
+	const video = videos.get( open );
+	const slides = slidesOf( video );
 	const slide = slides[ number - 1 ];
 	const picture = byId( "slide-picture" );
-	dropPictures();
 	byId( "slide-title" ).textContent = picture.alt = host.text( "video.slide" , { number , time: timeOf( slide ) } );
-	byId( "slide-before" ).disabled = number === 1;
-	byId( "slide-after" ).disabled = number === slides.length;
-	picture.removeAttribute( "src" );
-	shape( picture , slide );
-	try {
-		await load( picture , slide.file );
-	} catch {
-		tell( "message.not_shown" , show );
-	}
+	setSteps( "slide" , number , slides.length );
+	showPart( byId( "slide-part" ) , slide , cropOf( video.data.crop ) );
+	drawPicks();
+	load( picture , slide.file );
+}
+
+// setSteps switches off the button that leads nowhere, and keeps the focus on the other one.
+function setSteps( name , place , count ) {
+	const [ before , after ] = [ byId( `${name}-before` ) , byId( `${name}-after` ) ];
+	const had = document.activeElement;
+	before.disabled = place <= 1;
+	after.disabled = place >= count;
+	if ( had === before && before.disabled ) after.focus();
+	if ( had === after && after.disabled ) before.focus();
 }
 
 // Back leads to all slides, however many were looked at.
-const move = ( by ) => go( `/video/${open}/${number + by}` , { replace: true } );
-byId( "slide-back" ).addEventListener( "click" , () => go( `/video/${open}` , { back: true } ) );
-byId( "slide-before" ).addEventListener( "click" , () => move( -1 ) );
-byId( "slide-after" ).addEventListener( "click" , () => move( 1 ) );
-document.addEventListener( "keydown" , ( { key } ) => {
-	if ( number === 0 ) return;
-	if ( key === "ArrowLeft" && !byId( "slide-before" ).disabled ) move( -1 );
-	if ( key === "ArrowRight" && !byId( "slide-after" ).disabled ) move( 1 );
-} );
+function step( by ) {
+	if ( isCropping ) return stepCrop( by );
+	if ( number > 0 && !byId( by < 0 ? "slide-before" : "slide-after" ).disabled ) go( `/video/${open}/${number + by}` , { replace: true } );
+}
+
+for ( const name of [ "slide" , "crop" ] ) {
+	byId( `${name}-back` ).addEventListener( "click" , () => go( `/video/${open}` , { back: true } ) );
+	byId( `${name}-before` ).addEventListener( "click" , () => step( -1 ) );
+	byId( `${name}-after` ).addEventListener( "click" , () => step( 1 ) );
+}
 
 byId( "slide-save" ).addEventListener( "click" , async () => {
 	const video = videos.get( open );
 	const slide = slidesOf( video )[ number - 1 ];
+	const crop = cropOf( video.data.crop );
+	const name = `${titleOf( video )} ${number}.jpg`;
 	try {
-		await host.saveFile( slide.file , `${titleOf( video )} ${number}.jpg` );
+		await host.saveFile( crop ? await cut( ( await host.files.get( slide.file ) ).blob , crop ) : slide.file , name );
 	} catch {
 		tell( "message.not_saved" );
 	}
 } );
 
+// Cropping
+
+// The slide that is shown there, counted from 0.
+let cropAt = 0;
+const stage = stageOf( {
+	stage: byId( "crop-stage" ),
+	box: byId( "crop-box" ),
+	fields: Object.fromEntries( [ "left" , "top" , "width" , "height" ].map( ( name ) => [ name , byId( `crop-${name}` ) ] ) ),
+	onKeys: ( values ) => host.announce( host.text( "crop.now" , values ) ),
+	onCrop( crop ) {
+		const video = videos.get( cropped );
+		if ( !video || isBusy( cropped ) || JSON.stringify( cropOf( video.data.crop ) ) === JSON.stringify( crop ) ) return;
+		video.data.crop = crop;
+		const { id } = video;
+		save( () => host.docs.set( "videos" , id , { crop } ) );
+	},
+} );
+// The video on the stage. Its last change can be saved after the person left.
+let cropped = null;
+
+function openCrop() {
+	if ( open && !isCropping && slidesOf( videos.get( open ) )?.length ) go( `/video/${open}/crop` );
+}
+
+function drawCrop() {
+	const video = videos.get( open );
+	const slides = slidesOf( video );
+	const leftOut = leftOutOf( video );
+	if ( cropped !== open ) cropAt = Math.max( 0 , slides.findIndex( ( { file } ) => !leftOut.has( file ) ) );
+	cropped = open;
+	cropAt = Math.min( cropAt , slides.length - 1 );
+	stage.show( cropOf( video.data.crop ) );
+	byId( "crop-suggested" ).hidden = !cropOf( video.data.crop_suggested );
+	drawCropSlide();
+	drawCropBusy();
+}
+
+function drawCropSlide() {
+	const slides = slidesOf( videos.get( open ) );
+	const slide = slides[ cropAt ];
+	const { width , height } = shapeOf( slide );
+	const picture = byId( "crop-picture" );
+	byId( "crop-stage" ).style.setProperty( "--shape" , String( width / height ) );
+	picture.alt = host.text( "video.slide" , { number: cropAt + 1 , time: timeOf( slide ) } );
+	setSteps( "crop" , cropAt + 1 , slides.length );
+	load( picture , slide.file );
+}
+
+function drawCropBusy() {
+	stage.disabled = isBusy( open );
+	byId( "crop-busy" ).hidden = !isBusy( open );
+	for ( const name of [ "crop-suggested" , "crop-whole" ] ) byId( name ).disabled = isBusy( open );
+}
+
+function stepCrop( by ) {
+	if ( byId( by < 0 ? "crop-before" : "crop-after" ).disabled ) return;
+	cropAt += by;
+	drawCropSlide();
+}
+
+byId( "video-crop" ).addEventListener( "click" , openCrop );
+byId( "crop-suggested" ).addEventListener( "click" , () => stage.use( cropOf( videos.get( open ).data.crop_suggested ) ) );
+byId( "crop-whole" ).addEventListener( "click" , () => stage.use( null ) );
+
+// Start
+
 await host.ready;
-byId( "message-close" ).setAttribute( "aria-label" , host.text( "message.close" ) );
-byId( "slide-before" ).setAttribute( "aria-label" , host.text( "slide.before" ) );
-byId( "slide-after" ).setAttribute( "aria-label" , host.text( "slide.after" ) );
+for ( const name of [ "slide" , "crop" ] ) for ( const way of [ "before" , "after" ] ) byId( `${name}-${way}` ).setAttribute( "aria-label" , host.text( `slide.${way}` ) );
+byId( "crop-box" ).setAttribute( "aria-label" , host.text( "crop.box" ) );
+page.addEventListener( "retry" , show );
 host.on( "view" , show );
+host.onChange( show );
+document.addEventListener( "visibilitychange" , () => { if ( document.hidden ) stage.finish(); else show(); } );
+addEventListener( "pagehide" , () => stage.finish() );
 await show();
+
+const SHORTCUTS = [
+	{ id: "add" , keys: "n" , run: () => { if ( !open ) choose( null ); } },
+	{ id: "before" , keys: "ArrowLeft" , run: () => step( -1 ) },
+	{ id: "after" , keys: "ArrowRight" , run: () => step( 1 ) },
+	{ id: "pick" , keys: "x" , run: togglePick },
+	{ id: "crop" , keys: "c" , run: openCrop },
+	{ id: "export" , keys: "e" , run: askExport },
+];
+for ( const shortcut of SHORTCUTS ) await host.shortcuts.add( shortcut );

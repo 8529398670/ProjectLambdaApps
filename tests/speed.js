@@ -64,7 +64,7 @@ const here = {
 	id: "data-card",
 	lists: ".list-cards",
 	tick: ".face-tick",
-	handle: ".face-handle",
+	handle: ".face-title",
 	stop() { return this.host.stop(); },
 };
 
@@ -169,7 +169,7 @@ async function move( page , frame , board ) {
 		window.moved = new Promise( ( resolve ) => {
 			addEventListener( "pointerup" , async () => {
 				const start = performance.now();
-				const isThere = () => document.querySelectorAll( lists )[ 1 ].querySelector( `[${id}="${card}"]` ) && !document.querySelector( ".sortable-fallback, .sortable-drag" );
+				const isThere = () => document.querySelectorAll( lists )[ 1 ].querySelector( `[${id}="${card}"]` ) && !document.querySelector( ".host-list-picture, .sortable-fallback, .sortable-drag" );
 				do await new Promise( requestAnimationFrame ); while ( !isThere() );
 				resolve( performance.now() - start );
 			} , { capture: true , once: true } );

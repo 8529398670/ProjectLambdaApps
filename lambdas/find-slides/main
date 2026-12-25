@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+import crop
 import slides
 import video
 from host import Failure , Host
@@ -43,6 +44,8 @@ class Run:
 		# The changes in each part that is done, how often something moved, and the pictures.
 		self.parts = { int( number ): part for number , part in note.get( "parts" , {} ).items() }
 		self.moved = np.array( note.get( "moved" , np.zeros( ( slides.CELLS , slides.CELLS ) , dtype=int ) ) )
+		# The same in finer cells, which the crop needs.
+		self.fine = np.array( note.get( "fine" , np.zeros( ( crop.ROWS , crop.COLUMNS ) , dtype=int ) ) )
 		self.count = note.get( "count" , 0 )
 		self.tried , self.found = note.get( "tried" , 0 ) , note.get( "found" , [] )
 
@@ -57,7 +60,7 @@ class Run:
 
 	def save( self ):
 		note = {
-			"parts": self.parts , "moved": self.moved.tolist() , "count": self.count ,
+			"parts": self.parts , "moved": self.moved.tolist() , "fine": self.fine.tolist() , "count": self.count ,
 			"tried": self.tried , "found": self.found ,
 		}
 		# Without the newest one, it goes on from the one before.
@@ -84,9 +87,10 @@ def look( run , path , length ):
 	ends = [ *starts[ 1: ] , length ]
 	with ThreadPoolExecutor( WORKERS ) as pool:
 		for number , found in zip( left , pool.map( lambda one: slides.changes_in( path , starts[ one ] , ends[ one ] ) , left ) ):
-			changes , moved , count = found
+			changes , moved , fine , count = found
 			run.parts[ number ] = changes
 			run.moved += moved
+			run.fine += fine
 			run.count += count
 			run.save()
 			try:
@@ -133,6 +137,27 @@ def take( run , path , planned , doc , folder ):
 			run.tell( LOOKING + ( 1 - LOOKING ) * run.tried / len( planned ) , "saving" )
 
 
+def suggest( run , path ):
+	"""Gives the box of the slides, or None. It takes the pictures from the video, because those of
+	slides from before a restart are not on the disk any more. A picture that cannot be read is
+	left out."""
+	if len( run.found ) < 2:
+		return None
+	width = crop.WIDTH
+	# Evenly spaced ones of a long lecture.
+	chosen = np.linspace( 0 , len( run.found ) - 1 , min( len( run.found ) , crop.MOST_PICTURES ) ).round().astype( int )
+	taken = [ run.found[ at ] for at in chosen ]
+
+	def read( one ):
+		return video.picture( path , one[ "taken" ] , width , max( 2 , round( width * one[ "height" ] / one[ "width" ] ) ) )
+
+	with ThreadPoolExecutor( WORKERS ) as pool:
+		pictures = [ one for one in pool.map( read , taken ) if one is not None ]
+	# Pictures of another size cannot be put together.
+	pictures = [ one for one in pictures if one.shape == pictures[ 0 ].shape ]
+	return crop.find( pictures , run.fine , run.count )[ 0 ]
+
+
 def find( host , job , doc , folder ):
 	about = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
 	name = about.get( "file" )
@@ -153,7 +178,7 @@ def find( host , job , doc , folder ):
 		raise Failure( 400 , "not_a_video" , "This file is not a video that can be read." ) from None
 	planned = slides.plan( look( run , path , length ) , length )
 	take( run , path , planned , doc , folder )
-	fields = { "slides": run.found , "length": round( length , 1 ) }
+	fields = { "slides": run.found , "length": round( length , 1 ) , "crop_suggested": suggest( run , path ) }
 	host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": fields } )
 	return { "slides": len( run.found ) }
 

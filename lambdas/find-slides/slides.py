@@ -6,6 +6,7 @@ from collections import deque
 
 import numpy as np
 
+import crop
 import video
 
 # How much two frames in a row differ if the slide changed: the mean over all pixels, of 255.
@@ -60,19 +61,19 @@ def cells( frame , size ):
 	return frame[ : rows * size , : columns * size ].reshape( rows , size , columns , size ).mean( axis=( 1 , 3 ) )
 
 
-def busiest( moved ):
-	"""Gives the pixel of each cell that moved most often."""
-	rows = np.arange( video.HEIGHT ) * CELLS // video.HEIGHT
-	columns = np.arange( video.WIDTH ) * CELLS // video.WIDTH
-	most = np.zeros( ( CELLS , CELLS ) , dtype=np.int64 )
+def busiest( moved , across=CELLS , down=CELLS ):
+	"""Gives the pixel of each cell that moved most often, in this many cells across and down."""
+	rows = np.arange( video.HEIGHT ) * down // video.HEIGHT
+	columns = np.arange( video.WIDTH ) * across // video.WIDTH
+	most = np.zeros( ( down , across ) , dtype=np.int64 )
 	np.maximum.at( most , ( rows[ : , None ] , columns[ None , : ] ) , moved )
 	return most
 
 
 def changes_in( path , start , end ):
 	"""Looks through a part of a video. Gives the moments of all changes in it, how often
-	something moved in each cell, and how many frames there were. It begins a little earlier, so
-	that it does not matter where a part begins."""
+	something moved in each cell, the same in the finer cells for the crop, and how many frames
+	there were. It begins a little earlier, so that it does not matter where a part begins."""
 	first = max( 0.0 , start - 2 * FADE )
 	past = deque( maxlen=round( FADE * video.RATE ) )
 	changes , moved , count = [] , np.zeros( ( video.HEIGHT , video.WIDTH ) , dtype=np.int64 ) , 0
@@ -93,7 +94,7 @@ def changes_in( path , start , end ):
 				if is_change:
 					changes.append( round( at , 2 ) )
 		past.append( frame )
-	return changes , busiest( moved ) , count
+	return changes , busiest( moved ) , busiest( moved , crop.COLUMNS , crop.ROWS ) , count
 
 
 def without_close( changes ):
