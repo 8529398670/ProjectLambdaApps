@@ -37,6 +37,17 @@ CAMERA_LENGTH = 8.0
 CAMERA_LEAST = 5
 STAYS = 10.0
 
+# Many recordings go back and forth between the slides and a camera. A person is never still, and a
+# slide always is: no more than this part of the picture moves, for at least so many seconds.
+STILL = 0.01
+STILL_LENGTH = 2.0
+
+# Of the changes of a camera, one in so many seconds is enough to know it by.
+CAMERA_KEEPS = 1.5
+
+# What comes this shortly before the end is the video fading out, in seconds.
+FADES_OUT = 1.0
+
 # Two slides are the same if fewer of these cells differ by more than this.
 CELLS = 16
 CELL_CHANGE = 18
@@ -71,12 +82,13 @@ def busiest( moved , across=CELLS , down=CELLS ):
 
 
 def changes_in( path , start , end ):
-	"""Looks through a part of a video. Gives the moments of all changes in it, how often
-	something moved in each cell, the same in the finer cells for the crop, and how many frames
-	there were. It begins a little earlier, so that it does not matter where a part begins."""
+	"""Looks through a part of a video. Gives the moments of all changes in it, when nothing moved,
+	how often something moved in each cell, the same in the finer cells for the crop, and how many
+	frames that was in. Those of a camera do not count there. It begins a little earlier, so that it
+	does not matter where a part begins."""
 	first = max( 0.0 , start - 2 * FADE )
 	past = deque( maxlen=round( FADE * video.RATE ) )
-	changes , moved , count = [] , np.zeros( ( video.HEIGHT , video.WIDTH ) , dtype=np.int64 ) , 0
+	changes , stills , moves = [] , [] , []
 	last = float( "-inf" )
 	for number , frame in enumerate( video.frames( path , first , end - first ) ):
 		at = first + number / video.RATE
@@ -89,18 +101,54 @@ def changes_in( path , start , end ):
 			if is_change:
 				last = at
 			if at >= start:
-				count += 1
-				moved += difference > MOVES
+				moving = difference > MOVES
+				moves.append( ( at , np.packbits( moving ) ) )
+				if moving.mean() <= STILL:
+					stills.append( [ round( at , 2 ) , round( at , 2 ) ] )
 				if is_change:
 					changes.append( round( at , 2 ) )
 		past.append( frame )
-	return changes , busiest( moved ) , busiest( moved , crop.COLUMNS , crop.ROWS ) , count
+	stills = joined( stills )
+	shots = [ ( began , ended ) for began , ended , _ in camera_times( without_close( changes ) ) ]
+	shown = [ still for still in stills if still[ 1 ] - still[ 0 ] >= STILL_LENGTH ]
+	moved , count = np.zeros( video.HEIGHT * video.WIDTH , dtype=np.int64 ) , 0
+	for at , bits in moves:
+		if not is_within( at , shots ) or is_within( at , shown ):
+			count += 1
+			moved += np.unpackbits( bits , count=moved.size )
+	moved = moved.reshape( video.HEIGHT , video.WIDTH )
+	return without_most( changes , shots ) , stills , busiest( moved ) , busiest( moved , crop.COLUMNS , crop.ROWS ) , count
+
+
+def is_within( at , times ):
+	return any( first <= at <= last for first , last in times )
+
+
+def joined( stills ):
+	"""Puts the times together that follow each other from one frame to the next."""
+	whole = []
+	for first , last in stills:
+		if whole and first - whole[ -1 ][ 1 ] < 1.5 / video.RATE:
+			whole[ -1 ][ 1 ] = last
+		else:
+			whole.append( [ first , last ] )
+	return whole
 
 
 def without_close( changes ):
 	kept = []
 	for at in changes:
 		if not kept or at - kept[ -1 ] >= GAP:
+			kept.append( at )
+	return kept
+
+
+def without_most( changes , shots ):
+	"""Leaves out most changes of a camera, so that the note of a long lecture stays small. The last
+	one before a pause stays, because a slide can follow it."""
+	changes , kept = without_close( changes ) , []
+	for at , following in zip( changes , [ *changes[ 1: ] , float( "inf" ) ] ):
+		if not kept or not is_within( at , shots ) or at - kept[ -1 ] >= CAMERA_KEEPS or following - at >= CAMERA_KEEPS:
 			kept.append( at )
 	return kept
 
@@ -128,7 +176,7 @@ def camera_times( changes ):
 	return times
 
 
-def plan( changes , length ):
+def plan( changes , stills , length ):
 	"""Gives when each slide came, and when to take its picture."""
 	changes = without_close( changes )
 	cameras = camera_times( changes )
@@ -137,8 +185,11 @@ def plan( changes , length ):
 		return all( at < first or at > last or ( stays and at == last ) for first , last , stays in cameras )
 
 	starts = [ at for at in changes if is_slide( at ) ]
-	# What is there from the beginning came with no change.
-	if not changes or ( changes[ 0 ] >= SETTLED and starts[ :1 ] == changes[ :1 ] ):
+	stills = joined( stills )
+	# What is there from the beginning came with no change. Before a camera it has to be still, or it is
+	# the camera already.
+	is_still = bool( stills and changes ) and stills[ 0 ][ 0 ] < GAP and stills[ 0 ][ 1 ] >= changes[ 0 ] - GAP
+	if not changes or ( changes[ 0 ] >= SETTLED and ( is_still or starts[ :1 ] == changes[ :1 ] ) ):
 		starts.insert( 0 , 0.0 )
 	# A slide that comes in steps began with the first, and is there with the last.
 	settled = []
@@ -156,7 +207,12 @@ def plan( changes , length ):
 		if at < start + AFTER_CHANGE:
 			at = ( start + end ) / 2
 		planned.append( ( first , round( max( 0.0 , min( at , length - 0.2 ) ) , 2 ) ) )
-	return planned
+	# The slides that are shown in between, while a camera comes and goes.
+	for first , last in stills:
+		if last - first >= STILL_LENGTH and any( began <= first and last <= ended for began , ended , _ in cameras ):
+			planned.append( ( first , round( max( ( first + last ) / 2 , last - BEFORE_NEXT ) , 2 ) ) )
+	planned.sort()
+	return [ one for place , one in enumerate( planned ) if place == 0 or length - one[ 0 ] >= FADES_OUT ]
 
 
 def adds_to( one , other , moved , count ):

@@ -43,7 +43,8 @@ class Run:
 	def __init__( self , host , job , claim ):
 		self.host , self.claim , self.told = host , claim , 0.0
 		note = ( job or {} ).get( "note" ) or {}
-		# The changes in each part that is done, how often something moved, and the pictures.
+		# The changes in each part that is done and when it was still, how often something moved, and
+		# the pictures.
 		self.parts = { int( number ): part for number , part in note.get( "parts" , {} ).items() }
 		self.moved = np.array( note.get( "moved" , np.zeros( ( slides.CELLS , slides.CELLS ) , dtype=int ) ) )
 		# The same in finer cells, which the crop needs.
@@ -83,15 +84,15 @@ def load( run , name , path ):
 
 
 def look( run , path , length ):
-	"""Looks for changes in every part that is not done yet."""
+	"""Looks through every part that is not done yet. Gives all changes, and when nothing moved."""
 	starts = range( 0 , max( 1 , int( length ) ) , PART )
 	left = [ number for number in range( len( starts ) ) if number not in run.parts ]
 	# The last part has what is left of a second too.
 	ends = [ *starts[ 1: ] , length ]
 	with ThreadPoolExecutor( WORKERS ) as pool:
 		for number , found in zip( left , pool.map( lambda one: slides.changes_in( path , starts[ one ] , ends[ one ] ) , left ) ):
-			changes , moved , fine , count = found
-			run.parts[ number ] = changes
+			changes , stills , moved , fine , count = found
+			run.parts[ number ] = [ changes , stills ]
 			run.moved += moved
 			run.fine += fine
 			run.count += count
@@ -101,7 +102,8 @@ def look( run , path , length ):
 			except Cancelled:
 				pool.shutdown( cancel_futures=True )
 				raise
-	return [ at for number in sorted( run.parts ) for at in run.parts[ number ] ]
+	parts = [ run.parts[ number ] for number in sorted( run.parts ) ]
+	return [ at for changes , _ in parts for at in changes ] , [ still for _ , stills in parts for still in stills ]
 
 
 def take( run , path , planned , doc , folder ):
@@ -192,7 +194,7 @@ def search( host , job , doc , folder , about , claim ):
 		length = video.length_of( path )
 	except video.NotAVideo:
 		raise Failure( 400 , "not_a_video" , "This file is not a video that can be read." ) from None
-	planned = slides.plan( look( run , path , length ) , length )
+	planned = slides.plan( *look( run , path , length ) , length )
 	take( run , path , planned , doc , folder )
 	fields = { "slides": run.found , "length": round( length , 1 ) , "crop_suggested": suggest( run , path ) }
 	claim.finish( [ { "verb": "docs.set" , "input": { "collection": "videos" , "id": doc , "fields": fields } } ] )
@@ -206,7 +208,8 @@ def try_it( folder ):
 	command = [ "ffmpeg" , *video.QUIET , "-f" , "lavfi" , "-i" , source , "-c:v" , "mpeg4" , path ]
 	subprocess.run( command , check=True )
 	length = video.length_of( path )
-	return { "slides": len( slides.plan( slides.changes_in( path , 0 , length )[ 0 ] , length ) ) }
+	changes , stills , *_ = slides.changes_in( path , 0 , length )
+	return { "slides": len( slides.plan( changes , stills , length ) ) }
 
 
 def main():

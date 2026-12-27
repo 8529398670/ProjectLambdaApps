@@ -256,6 +256,31 @@ class Framed( unittest.TestCase ):
 		self.assertTrue( all( len( json.dumps( note ) ) < 60_000 for note in self.done.notes ) )
 
 
+class Cuts( unittest.TestCase ):
+	"""A lecture that goes back and forth between the slides and a camera."""
+
+	def test_every_slide_is_found_and_the_camera_never( self ):
+		contents , starts = lecture( 1200 , 20 , 360 , "cuts" )
+		run = Run( contents )
+		found = run.fields[ "slides" ]
+		numbers = [ sum( start <= slide[ "taken" ] for start in starts ) - 1 for slide in found ]
+		self.assertEqual( sorted( set( numbers ) ) , list( range( len( starts ) ) ) )
+		# Only one that got more while the camera was on can be there twice.
+		twice = [ number for number in set( numbers ) if numbers.count( number ) > 1 ]
+		self.assertTrue( all( number % 3 == 1 for number in twice ) , twice )
+		self.assertLessEqual( len( found ) , len( starts ) + 1 )
+		ends = [ *starts[ 1: ] , 1200 ]
+		for slide , number in zip( found , numbers ):
+			part = ( slide[ "taken" ] - starts[ number ] ) / ( ends[ number ] - starts[ number ] )
+			self.assertTrue( part < 0.35 or 0.55 < part < 0.8 , slide )
+			if number not in twice:
+				# One that fades in is there a second later.
+				self.assertAlmostEqual( slide[ "at" ] , starts[ number ] , delta=1.5 )
+		again = Run( contents , { "id": "j" , "try": 2 , "note": run.notes[ 5 ] } )
+		self.assertEqual( [ one[ "at" ] for one in again.fields[ "slides" ] ] , [ one[ "at" ] for one in found ] )
+		self.assertLess( max( len( json.dumps( note ) ) for note in run.notes ) , 30_000 )
+
+
 class OneSlide( unittest.TestCase ):
 	def test_there_is_no_box( self ):
 		contents , _ = lecture( 60 , 1 , 360 , "framed" )

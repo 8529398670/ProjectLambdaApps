@@ -5,7 +5,8 @@ by one, with a diagram in between, and the speaker moves in a corner all the tim
 
 The layout is `corner` for slides that fill the frame, with the speaker over their lower right
 corner, as it is without one. In `framed` the slides lie in a rectangle on a backdrop, with the
-speaker in a pane beside them."""
+speaker in a pane beside them. In `cuts` the video goes to a camera and back while each slide is
+shown, and the speaker is only there."""
 
 import json
 import subprocess
@@ -86,7 +87,12 @@ def make( path , length=3600 , count=40 , height=360 , layout="corner" ):
 				if fades and number and frame < FADE * RATE:
 					part = ( frame + 1 ) / ( FADE * RATE )
 					picture = ( before * ( 1 - part ) + slide * part ).astype( np.uint8 )
-				if layout == "framed":
+				if layout == "cuts":
+					# To the camera and back to the same slide, and to the camera before the next one.
+					part = frame / frames
+					if 0.35 <= part < 0.55 or part >= 0.8:
+						picture = camera( random , shape )
+				elif layout == "framed":
 					picture , inner = backdrop.copy() , picture
 					picture[ top : bottom , left : right ] = inner
 					x0 , y0 , x1 , y1 = ( one * scale for one in PANE )
@@ -98,6 +104,15 @@ def make( path , length=3600 , count=40 , height=360 , layout="corner" ):
 	if process.returncode != 0:
 		raise SystemExit( "ffmpeg could not write the video" )
 	return [ float( start ) for start in starts ]
+
+
+def camera( random , shape ):
+	"""Gives a picture of a dark room with somebody in it who is somewhere else each time."""
+	height , width = shape
+	picture = np.full( shape , 50 , dtype=np.uint8 )
+	x = int( random.integers( width // 4 , width // 2 ) )
+	picture[ height // 4 : , x : x + width // 4 ] = 150
+	return picture
 
 
 def speaker( picture , at , scale ):
