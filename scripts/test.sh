@@ -26,3 +26,6 @@ python3 tests/sort_list.py
 python3 tests/find_slides.py
 python3 tests/export_slides.py
 browser
+# The other two picks of encryption that the owner can make. With "private" no app can let the host read.
+TEST_LEVEL=convenient browser --project=chromium
+TEST_LEVEL=private browser --project=chromium --grep-invert readable

@@ -40,7 +40,9 @@ test( "the page is closed while the job runs" , async ( { owner } ) => {
 	const { file , starts } = lecture();
 	const frame = await openSlides( owner );
 	await addVideo( frame , file );
-	await expect.poll( () => frame.evaluate( async () => ( await host.jobs( { limit: 1 } ) ).items[ 0 ]?.state ) , FOUND ).toMatch( /waiting|running|finished/ );
+	// The job of this video, because there are others on the same host.
+	const jobs = () => frame.evaluate( async () => ( await host.jobs( { doc: { collection: "videos" , id: host.view.split( "/" )[ 2 ] } , limit: 1 } ) ).items.length );
+	await expect.poll( jobs , FOUND ).toBe( 1 );
 	await owner.goto( "/" );
 	await owner.goto( "/slides" );
 	const again = await appFrameOf( owner );

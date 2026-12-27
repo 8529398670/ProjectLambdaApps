@@ -173,17 +173,19 @@ function logRefusal( lambda , { code , status , source } ) {
 
 // takeRun puts a run of this kind into the doc, so that nobody else starts one. It gives the job's
 // input and whether it worked, and not if a live one is there. The doc is only written if nobody
-// changed it since it was read.
-async function takeRun( id , kind ) {
+// changed it since it was read. `over` is a run of this page that is known to have ended, and that
+// may not have given its place back, such as when the host stopped.
+async function takeRun( id , kind , over = null ) {
 	const run = Array.from( crypto.getRandomValues( new Uint8Array( 12 ) ) , ( byte ) => byte.toString( 16 ).padStart( 2 , "0" ) ).join( "" );
 	for ( let tries = 0; tries < 3; tries++ ) {
 		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
 		if ( !video ) throw new Error( "The video is not there." );
-		if ( isLive( runOf( video , kind ) ) ) return null;
+		const there = runOf( video , kind );
+		if ( isLive( there ) && there.id !== over ) return null;
 		const [ now , others ] = [ timeNow() , Object.entries( runsOf( video ) ).filter( ( [ , one ] ) => isLive( one ) ) ];
 		const entry = { id: run , by: host.me.name , who: host.me.id , at: now , beat: now , done: 0 , text: "waiting" };
 		try {
-			await host.docs.set( "videos" , id , { runs: { ...Object.fromEntries( others ) , [ kind ]: entry } } , { base_revision: video.revision } );
+			await host.docs.set( "videos" , id , { runs: { ...Object.fromEntries( others ) , [ kind ]: entry } } , { base_revision: video.revision , waits: false } );
 			return run;
 		} catch ( error ) {
 			if ( error.code !== "changed" ) throw error;
@@ -196,7 +198,7 @@ async function takeRun( id , kind ) {
 async function giveBack( id , kind , run ) {
 	try {
 		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
-		if ( video && runOf( video , kind )?.id === run ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision } );
+		if ( video && runOf( video , kind )?.id === run ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision , waits: false } );
 	} catch {
 		// Without beats the place is free a little later anyway.
 	}
@@ -207,17 +209,18 @@ async function giveBackOwn( id , kind , run ) {
 	try {
 		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
 		const found = video && runOf( video , kind );
-		if ( found && ( found.id === run || found.who === host.me.id ) ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision } );
+		if ( found && ( found.id === run || found.who === host.me.id ) ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision , waits: false } );
 	} catch {
 		// Without beats the place is free a little later anyway.
 	}
 }
 
 async function find( id ) {
+	const over = finds.get( id )?.error ? ownRuns.get( id ) : null;
 	finds.delete( id );
 	try {
 		const run = await host.group( host.text( "state.looking" ) , async () => {
-			const taken = await takeRun( id , "find" );
+			const taken = await takeRun( id , "find" , over );
 			if ( taken === null ) return null;
 			try {
 				await host.start( FIND , { video: id , run: taken } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
@@ -233,6 +236,11 @@ async function find( id ) {
 		}
 		ownRuns.set( id , run );
 	} catch ( error ) {
+		// The host looks whether there is a connection, because it can be back already.
+		if ( error.code === "offline" ) {
+			tell( "message.needs_connection" );
+			return show();
+		}
 		logRefusal( FIND , error );
 		tellAgain( "message.not_started" , () => find( id ) );
 		return;
@@ -720,6 +728,7 @@ async function askExport() {
 	const video = videos.get( open );
 	if ( !open || !video || !canChange( video ) || number > 0 || isCropping || !slidesOf( video )?.length || byId( "export" ).isOpen ) return;
 	if ( isBusy( open ) ) return tell( "message.busy" );
+	if ( !host.isOnline ) return tell( "message.needs_connection" );
 	const leftOut = leftOutOf( video );
 	if ( slidesOf( video ).every( ( { file } ) => leftOut.has( file ) ) ) return tell( "message.no_slides" );
 	byId( "export-count" ).textContent = countOf( video );
@@ -892,7 +901,7 @@ const stage = stageOf( {
 		if ( !video || !canChange( video ) || isBusy( cropped ) || JSON.stringify( cropOf( video.data.crop ) ) === JSON.stringify( crop ) ) return;
 		video.data.crop = crop;
 		const { id } = video;
-		save( () => host.docs.set( "videos" , id , { crop } ) );
+		save( () => host.docs.set( "videos" , id , { crop } , { clash: "last" } ) );
 	},
 });
 // The video on the stage. Its last change can be saved after the person left.

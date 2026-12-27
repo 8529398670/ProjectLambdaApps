@@ -19,7 +19,9 @@ board:
   delete_step: "Delete the board {name}"
   missing: This board is not here any more.
   show_first: Show the first board
-  gone: That board was deleted.
+  gone: That board is not here any more. It was deleted, or it is not shared with you any more.
+  orphans: "Cards whose board is not here any more: {count}"
+  take_orphans: Put them on my board
 share:
   share: Share
   finish: Finish sharing
@@ -30,7 +32,7 @@ share:
   yes: Share
   no: Not now
   done: The board is shared. Add people to give them a place in it.
-  failed: Sharing stopped halfway. Press Finish sharing to go on.
+  failed: Sharing stopped halfway. The cards that are not shared yet are only yours.
   needs_connection: Sharing needs a connection to the host.
   read_only: You can look at this board but not change it.
 link:
@@ -66,8 +68,11 @@ panel:
   list: List
   done: Done
   delete: Delete card
-  note_failed: The note is not saved yet. It is tried again by itself.
+  text_failed: Not saved yet. It is tried again by itself.
   missing: This card is not here any more.
+  typed: What you typed and is not saved
+  copy: Copy what I typed
+  copied: Copied.
   to_board: Show the board
 message:
   deleted: Card deleted.
@@ -75,10 +80,19 @@ message:
   not_saved: That was not saved. The board shows what is really there.
   not_saved_or_read: That was not saved, and the board cannot be read right now. What you see may be old.
   not_sorted: The list could not be sorted. Try again.
+  sort_needs_connection: Sorting needs a connection to the host.
+  card_gone: A card that you were typing in is not here any more.
   not_searched: The cards could not be searched.
   not_read: The board cannot be read right now. What you see may be old.
   board_deleted: Board deleted.
   try_again: Try again
+# What the host calls the fields when two people changed the same one.
+fields:
+  title: Title
+  note: Note
+  done: Done
+  list: List
+  name: Name of the board
 shortcuts:
   add: Add a card
   search: Find cards

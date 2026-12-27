@@ -3,6 +3,8 @@
 
 // The smallest one, in each direction. The lambda takes no smaller one either.
 const LEAST = 0.05;
+// A new box that is smaller than this was a slip of the finger.
+const SLIP = 0.1;
 const NAMES = [ "left" , "top" , "width" , "height" ];
 const WHOLE = { left: 0 , top: 0 , width: 1 , height: 1 };
 
@@ -174,10 +176,11 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 	});
 	const end = ( { pointerId } , isDone ) => {
 		if ( pointerId !== drag?.id ) return;
-		const { hasMoved , box: before } = drag;
+		const { hasMoved , kind , box: before } = drag;
+		const isSlip = kind === "draw" && ( now.width < SLIP || now.height < SLIP );
 		drag = null;
 		if ( !hasMoved ) return;
-		if ( isDone ) return done();
+		if ( isDone && !isSlip ) return done();
 		now = before;
 		draw();
 	};

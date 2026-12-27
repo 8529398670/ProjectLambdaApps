@@ -89,13 +89,15 @@ test( "the lambda sorts a shared board for a person who may change it, and only 
 	});
 });
 
-test( "boards and sharing with the keyboard alone" , async ( { owner } ) => {
+test( "boards and sharing with the keyboard alone" , async ( { owner , browserName } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
 	const press = async ( ...keys ) => { for ( const key of keys ) await owner.keyboard.press( key ); };
-	// A question of the host is answered with Tab to the button, and Enter.
+	// A question of the host is answered with Tab to the button, and Enter. Safari on a Mac goes to
+	// buttons only with Option, unless somebody set it otherwise.
+	const next = browserName === "webkit" ? "Alt+Tab" : "Tab";
 	const sayYes = async () => {
 		await expect( owner.locator( "#ask-yes" ) ).toBeEnabled();
-		for ( let step = 0; step < 4 && !await owner.locator( "#ask-yes" ).evaluate( ( one ) => one === document.activeElement ); step++ ) await press( "Tab" );
+		for ( let step = 0; step < 4 && !await owner.locator( "#ask-yes" ).evaluate( ( one ) => one === document.activeElement ); step++ ) await press( next );
 		await expect( owner.locator( "#ask-yes" ) ).toBeFocused();
 		await press( "Enter" );
 	};

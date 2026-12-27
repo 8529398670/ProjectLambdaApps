@@ -1,5 +1,5 @@
 // Both apps opened while the host cannot be reached.
-import { isKept , openAway } from "../../ProjectLambda/tests/browser/fixtures.js";
+import { isKept , keptFrameOf , openAway } from "../../ProjectLambda/tests/browser/fixtures.js";
 import { comeBack , isSent } from "../../ProjectLambda/tests/browser/waiting.js";
 import { expect , openBoard , test } from "./board.js";
 import { appFrameOf , dataOf , openDeck } from "./slides.js";
@@ -38,4 +38,30 @@ test( "slides open without the host and take a title" , async ( { owner , host }
 	await isSent( owner );
 	await owner.goto( "/slides" );
 	expect( ( await dataOf( await appFrameOf( owner ) , id ) ).title ).toBe( "Renamed" );
+});
+
+test( "both apps open while the host is stopped" , async ( { owner , host } ) => {
+	const { frame , id } = await openDeck( owner , 2 );
+	await expect.poll( () => frame.locator( ".slide-card img" ).evaluateAll( ( all ) => all.filter( ( one ) => one.naturalWidth > 0 ).length ) ).toBe( 2 );
+	await isKept( owner , `/slides/video/${id}` );
+	const { frame: board } = await openBoard( owner , [ { title: "Milk" } ] );
+	await expect( titles( board ) ).toHaveText( [ "Milk" ] );
+	await isKept( owner , "/todo" );
+	await host.halt();
+	try {
+		await owner.goto( `${host.address}/slides/video/${id}` );
+		await expect( ( await keptFrameOf( owner ) ).locator( ".slide-card" ) ).toHaveCount( 2 );
+		await owner.goto( `${host.address}/todo` );
+		const kept = await keptFrameOf( owner );
+		await expect( titles( kept ) ).toHaveText( [ "Milk" ] );
+		const field = kept.getByRole( "textbox" , { name: "Add a card to To do" } );
+		await field.fill( "Bread" );
+		await field.press( "Enter" );
+		await expect( titles( kept ) ).toHaveText( [ "Milk" , "Bread" ] );
+	} finally {
+		await host.relaunch();
+	}
+	await isSent( owner );
+	await owner.goto( `${host.address}/todo` );
+	await expect( titles( await appFrameOf( owner ) ) ).toHaveText( [ "Milk" , "Bread" ] );
 });

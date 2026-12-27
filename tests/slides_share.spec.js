@@ -74,12 +74,6 @@ test( "a second export of a kind is not started, and the other person gets the f
 		await expect( theirs.locator( "#video-export" ) ).toBeDisabled();
 		await expect( theirs.locator( "#export-cancel" ) ).toBeHidden();
 		await expect( picks( theirs ).first() ).toBeDisabled();
-		// A run of the lambda that does not hold the place in the doc is refused.
-		const code = await theirs.evaluate( async ( id ) => {
-			const job = await host.start( "lambdas/export-slides" , { video: id , kind: "pdf" } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
-			return host.result( job ).then( () => "started" , ( error ) => error.code );
-		} , id );
-		expect( code ).toBe( "running" );
 		await expect( message( theirs ) ).toContainText( "The PDF file is ready." , FOUND );
 		await expect( message( mine ) ).toContainText( "The PDF file is ready." , FOUND );
 		await expect( theirs.locator( "#export-state" ) ).toBeHidden();
@@ -91,6 +85,14 @@ test( "a second export of a kind is not started, and the other person gets the f
 		expect( there ).toBe( 1 );
 		const { contents } = await saved( page , message( theirs ).getByRole( "button" , { name: "Save" } ) );
 		expect( pagesIn( contents ) ).toBe( 60 );
+		// A run of the lambda that does not hold the place in the doc is refused as long as somebody has it.
+		const code = await theirs.evaluate( async ( id ) => {
+			const now = new Date().toISOString().replace( /\.\d+Z$/ , "Z" );
+			await host.docs.set( "videos" , id , { runs: { pdf: { id: "elsewhere" , by: "Sam" , who: host.me.id , at: now , beat: now , done: 0 , text: "waiting" } } } );
+			const job = await host.start( "lambdas/export-slides" , { video: id , kind: "pdf" } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+			return host.result( job ).then( () => "started" , ( error ) => error.code );
+		} , id );
+		expect( code ).toBe( "running" );
 	});
 });
 

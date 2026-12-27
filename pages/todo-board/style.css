@@ -206,9 +206,16 @@ body {
 	background: var(--host-surface);
 	border: 1px solid var(--host-border);
 	border-radius: var(--host-radius);
-	/* A browser spends no time on cards that are out of sight. This is about how high one is. */
-	content-visibility: auto;
-	contain-intrinsic-height: auto 2.9rem;
+}
+
+/* A browser spends no time on cards that are out of sight. This is about how high one is. Safari,
+   which alone knows this font, keeps a card empty that comes into sight because another one was
+   deleted, and a press on it is lost. */
+@supports not (font: -apple-system-body) {
+	.face {
+		content-visibility: auto;
+		contain-intrinsic-height: auto 2.9rem;
+	}
 }
 
 /* The menu for moving it would be cut off at its edge. */

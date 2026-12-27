@@ -92,8 +92,14 @@ message:
   busy: The slides can be changed again when the export is done.
   running: Somebody else is exporting this video right now. You can see how far it is.
   running_find: The slides of this video are being looked for right now.
+  needs_connection: That needs a connection to the host.
   try_again: Try again
   undo: Undo
+# What the host calls the fields when two people changed the same one.
+fields:
+  title: Title
+  slides: Slides
+  file: File
 shortcuts:
   add: Add a video
   before: The slide before

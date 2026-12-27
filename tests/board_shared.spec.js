@@ -101,7 +101,10 @@ test( "who is here, and who made a card and changed it last" , async ( { owner ,
 		await mine.getByRole( "button" , { name: "Tickets" , exact: true } ).click();
 		await expect( mine.locator( "#panel-who" ) ).toContainText( "Made by you." );
 		await expect( mine.locator( "#panel-who" ) ).toContainText( "Last changed by Ann, " );
+		// Closing goes a step back, and that would end the loading of the next page.
+		await expect( owner ).toHaveURL( /\/card\// );
 		await owner.keyboard.press( "Escape" );
+		await expect( owner ).not.toHaveURL( /\/card\// );
 	});
 	// A board that is not shared says nothing of this.
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );

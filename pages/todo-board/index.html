@@ -87,7 +87,7 @@
 		<host-panel id="panel">
 			<h2 data-i18n="panel.heading"></h2>
 			<div id="panel-card">
-				<host-field>
+				<host-field id="panel-title-field">
 					<label data-i18n="panel.title"></label>
 					<textarea id="panel-title" class="form-control" rows="1" maxlength="1000" autocomplete="off" enterkeyhint="done"></textarea>
 				</host-field>
@@ -110,6 +110,13 @@
 			</div>
 			<div id="panel-missing" hidden>
 				<p data-i18n="panel.missing"></p>
+				<div id="panel-typed" hidden>
+					<host-field>
+						<label data-i18n="panel.typed"></label>
+						<textarea id="panel-typed-text" class="form-control" rows="6" readonly></textarea>
+					</host-field>
+					<p><button id="panel-typed-copy" class="btn btn-outline-secondary" type="button" data-i18n="panel.copy"></button></p>
+				</div>
 				<button class="btn btn-primary" type="button" data-close="yes" data-i18n="panel.to_board"></button>
 			</div>
 		</host-panel>

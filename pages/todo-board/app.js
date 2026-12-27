@@ -51,17 +51,19 @@ let found = null;
 // The cards that were added here and could not be saved, by ID. They stay on the board
 // until they are saved, or the person deletes them.
 const lost = new Map();
-// What was typed in a note and is not saved yet, by card. Nothing that is read from the
-// host may replace it, and it stays until a write of exactly this text went through.
+// What was typed in the title and the note of a card and is not saved yet, by card and then by
+// field: the text, and as base the text that the host had when it was typed. It stays until a
+// write of exactly this text went through. What somebody else writes meanwhile is put into it.
 const typed = new Map();
-// The cards whose note is being written, and those whose last write failed.
+// The cards whose texts are being written, and those whose last write failed.
 const writing = new Set();
 const unwritten = new Set();
-// How long after the last key a note is saved, and how long before one that failed is
-// tried again.
+// How long after the last key a text is saved, how long before one that failed is tried again,
+// and how often it is put together with what others wrote in the same moment.
 const QUIET = 500;
 const AGAIN = 3000;
-let noteTimer = 0;
+const MERGES = 5;
+let textTimer = 0;
 
 // Who manages each board that is shared, and the names of the people in its group, with the
 // group and the time when they were asked for.
@@ -156,7 +158,7 @@ async function refresh() {
 
 // What a doc of a card or board says besides its data: its rights, who made it, and who
 // changed it last and when.
-const metaOf = ( doc ) => ( { can: doc.can , owner: doc.owner , by: doc.by , at: doc.changed_at } );
+const metaOf = ( doc ) => ( { can: doc.can , owner: doc.owner , by: doc.by , at: doc.changed_at , revision: doc.revision , isShared: Boolean( doc.list ) } );
 
 // takeAll shows what was read. It keeps the board that is shown if that is still there.
 function takeAll( boardDocs , cardDocs ) {
@@ -168,7 +170,7 @@ function takeAll( boardDocs , cardDocs ) {
 		if ( cards.has( id ) ) lost.delete( id );
 		else cards.set( id , card );
 	}
-	for ( const [ id , text ] of typed ) if ( cards.has( id ) ) cards.get( id ).note = text;
+	for ( const id of typed.keys() ) if ( cards.has( id ) ) mergeTyped( id );
 	const was = current;
 	const isGone = current !== null && !boards.has( current );
 	if ( isGone ) {
@@ -188,6 +190,47 @@ function takeAll( boardDocs , cardDocs ) {
 	if ( current !== was || groupOf( current ) !== namesOf ) learnGroup();
 	draw();
 	if ( searchField.value ) search();
+	if ( host.isOnline && !isHard() ) putRight();
+}
+
+// putRight looks after cards of this person that were added without a connection. One whose board
+// was shared meanwhile goes into its group. One whose board was deleted meanwhile is on no board,
+// so the person is asked.
+function putRight() {
+	const own = [ ...cards ].filter( ( [ id ] ) => !lost.has( id ) && marks.get( id )?.owner === host.me.id );
+	const alone = own.filter( ( [ id , card ] ) => !marks.get( id ).isShared && !tried.has( id ) && boards.get( boardOf( card ) )?.data.shared === true );
+	for ( const group of new Set( alone.map( ( [ , card ] ) => groupOf( boardOf( card ) ) ).filter( Boolean ) ) ) {
+		const ids = alone.filter( ( [ , card ] ) => groupOf( boardOf( card ) ) === group ).map( ( [ id ] ) => id ).slice( 0 , CHUNK );
+		// Once is enough. What does not work now is tried when the page is opened again.
+		for ( const id of ids ) tried.add( id );
+		host.docs.putInGroup( "cards" , ids , group ).catch( () => {} );
+	}
+	const orphans = own.filter( ( [ , card ] ) => !boards.has( boardOf( card ) ) && boardOf( card ) !== FIRST ).map( ( [ id ] ) => id );
+	if ( orphans.length === 0 || orphans.every( ( id ) => tried.has( id ) ) || home() === null ) return;
+	for ( const id of orphans ) tried.add( id );
+	told = "board.orphans";
+	message.show( host.text( "board.orphans" , { count: orphans.length } ) , { button: host.text( "board.take_orphans" ) , run: () => takeOrphans( orphans ) } );
+}
+// The cards that putRight has looked after.
+const tried = new Set();
+
+// takeOrphans puts cards at the end of the first list of this person's own first board.
+function takeOrphans( ids ) {
+	const to = home();
+	const entry = boards.get( to );
+	if ( !entry ) return;
+	const [ list ] = Object.entries( entry.data.lists ?? {} ).sort( ( [ , a ] , [ , b ] ) => ( Number( a?.order ) || 0 ) - ( Number( b?.order ) || 0 ) )[ 0 ] ?? [ "todo" ];
+	let order = Math.max( 0 , ...[ ...cards.values() ].filter( ( card ) => boardOf( card ) === to ).map( orderOf ) );
+	const changes = ids.filter( ( id ) => cards.has( id ) ).map( ( id ) => {
+		const fields = { board: to , list , order: order += STEP };
+		Object.assign( cards.get( id ) , fields );
+		return { verb: "docs.set" , input: { collection: "cards" , id , fields } };
+	});
+	const group = groupOf( to );
+	save( async () => {
+		for ( let at = 0; at < changes.length; at += BATCH ) await host.docs.batch( changes.slice( at , at + BATCH ) );
+		if ( group !== null ) for ( let at = 0; at < ids.length; at += CHUNK ) await host.docs.putInGroup( "cards" , ids.slice( at , at + CHUNK ) , group );
+	});
 }
 
 // keepInLists puts a card that is in a list that is not there into the first one, or it would be
@@ -258,7 +301,14 @@ function save( write , { failed = "message.not_saved" , undo = null } = {} ) {
 
 function change( id , fields ) {
 	Object.assign( cards.get( id ) , fields );
-	save( () => host.docs.set( "cards" , id , fields ) );
+	// Where a card is has no wrong answer, so nobody is asked about it: the last one counts.
+	const options = "order" in fields ? { clash: "last" } : {};
+	save( async () => took( id , await host.docs.set( "cards" , id , fields , options ) ) );
+}
+
+// took notes the revision that a write of this page made.
+function took( id , { revision } ) {
+	if ( revision && marks.has( id ) ) marks.get( id ).revision = revision;
 }
 
 function add( list , title ) {
@@ -288,10 +338,17 @@ function create( id , card ) {
 			// Only the answer was lost before.
 			if ( error.code !== "id_taken" ) throw error;
 		}
+		tellUnsaved();
 	} , { undo: () => {
 		lost.set( id , card );
+		tellUnsaved();
 		draw();
 	}});
+}
+
+// tellUnsaved lets the host know whether there is something that only this page has.
+function tellUnsaved() {
+	host.unsaved( lost.size > 0 || typed.size > 0 );
 }
 
 // remove deletes a card. The host keeps it, so nobody is asked first, and Undo brings it back.
@@ -300,7 +357,9 @@ function remove( id ) {
 	typed.delete( id );
 	unwritten.delete( id );
 	// It was never saved, so there is nothing to delete.
-	if ( lost.delete( id ) ) return draw();
+	const wasLost = lost.delete( id );
+	tellUnsaved();
+	if ( wasLost ) return draw();
 	let isDeleted = true;
 	const write = async () => {
 		// An undo leads to where the change was made, and that is the board. The address follows a
@@ -338,12 +397,13 @@ function renumber( list , all ) {
 		return { verb: "docs.set" , input: { collection: "cards" , id , fields } };
 	});
 	save( async () => {
-		for ( let at = 0; at < writes.length; at += BATCH ) await host.docs.batch( writes.slice( at , at + BATCH ) );
+		for ( let at = 0; at < writes.length; at += BATCH ) await host.docs.batch( writes.slice( at , at + BATCH ) , { clash: "last" } );
 	});
 }
 
 // sort leaves the cards of one list of this board to the lambda, which gets only those.
 function sort( list , by ) {
+	if ( !host.isOnline ) return tell( "message.sort_needs_connection" );
 	const id = current;
 	save( async () => {
 		const here = id === FIRST ? { or: [ { field: "board" , op: "is" , value: FIRST } , { field: "board" , op: "is_missing" } ] } : { field: "board" , op: "is" , value: id };
@@ -467,7 +527,7 @@ function makeFace( id ) {
 	face.dataset.card = id;
 	face.querySelector( ".face-tick" ).addEventListener( "click" , () => { if ( mayChange() ) change( id , { done: !cards.get( id ).done } ); } );
 	face.querySelector( ".face-title" ).addEventListener( "click" , () => showView( viewOf( id ) ) );
-	face.querySelector( ".face-retry" ).addEventListener( "click" , () => { if ( lost.has( id ) ) create( id , cards.get( id ) ); else saveNotes(); } );
+	face.querySelector( ".face-retry" ).addEventListener( "click" , () => { if ( lost.has( id ) ) create( id , cards.get( id ) ); else saveTexts(); } );
 	return face;
 }
 
@@ -531,6 +591,10 @@ function draw() {
 	const shows = ( { id } ) => !found || found.has( id );
 	const focused = document.activeElement;
 	const may = mayChange();
+	// Where the focus goes if somebody else deletes the card that has it.
+	const face = focusedFace();
+	const near = face && [ face.nextElementSibling , face.previousElementSibling ].filter( Boolean );
+	const list = face && lists.find( ( { box } ) => box.contains( face ) );
 	let count = 0;
 	for ( const list of lists ) {
 		const wanted = cardsIn( list.id ).filter( shows ).map( ( { id , card } ) => drawFace( id , card ) );
@@ -542,6 +606,7 @@ function draw() {
 	}
 	// A card that is in another place now, such as after an undo, keeps the focus.
 	if ( focused !== document.activeElement && focused?.closest( ".face" ) && focused.isConnected ) focused.focus();
+	else if ( face && !face.isConnected && open === null ) ( near.find( ( one ) => one.isConnected )?.querySelector( ".face-title" ) ?? list?.field )?.focus();
 	// A card can be moved only while all of them are there, or it would land between two that are
 	// not next to each other.
 	for ( const { box } of lists ) box.toggleAttribute( "disabled" , found !== null || !may );
@@ -556,26 +621,32 @@ function draw() {
 
 // Panel
 
-// What each field showed before anyone typed in it. Only what a person changed is
-// saved, so a field that was just looked at never undoes a change made elsewhere.
-const shown = new Map();
+// placeIn gives where a place in a text is after somebody else changed something in it. What is
+// the same at the end of both texts stays the same distance from the end.
+function placeIn( was , place , now ) {
+	let same = 0;
+	while ( same < place && was[ same ] === now[ same ] ) same++;
+	if ( same === place ) return place;
+	let left = 0;
+	while ( left < was.length - same && left < now.length - same && was.at( -1 - left ) === now.at( -1 - left ) ) left++;
+	return was.length - place <= left ? now.length - ( was.length - place ) : Math.min( place , now.length );
+}
 
 function fillPanel() {
 	const card = cards.get( open );
 	byId( "panel-card" ).hidden = !card;
 	byId( "panel-missing" ).hidden = Boolean( card );
-	if ( !card ) return;
+	if ( !card ) return showTyped();
 	for ( const [ field , value ] of [ [ titleField , titleOf( card ) ] , [ noteField , noteOf( card ) ] ] ) {
-		// What was typed and is not saved is never replaced.
-		if ( field === noteField ? typed.has( open ) : field === document.activeElement && field.value !== shown.get( field ) ) continue;
+		// A title that is being typed can be empty for a while, or end with a space.
+		if ( field === titleField && field === document.activeElement && ( cleanTitle( field.value ) === "" || cleanTitle( field.value ) === value ) ) continue;
 		if ( field.value !== value ) {
 			// What somebody else changed meanwhile is put in, and the cursor stays where it was.
 			const at = field === document.activeElement ? [ field.selectionStart , field.selectionEnd ] : null;
+			const was = field.value;
 			field.value = value;
-			if ( at ) field.setSelectionRange( Math.min( at[ 0 ] , value.length ) , Math.min( at[ 1 ] , value.length ) );
+			if ( at ) field.setSelectionRange( ...at.map( ( place ) => placeIn( was , place , value ) ) );
 		}
-		// A field can change the text it is given, such as its line ends.
-		shown.set( field , field.value );
 	}
 	const may = mayChange();
 	titleField.readOnly = !may;
@@ -617,74 +688,149 @@ function showWho() {
 	if ( who.textContent !== lines.join( "" ) ) who.replaceChildren( ...lines.map( ( line ) => Object.assign( document.createElement( "span" ) , { textContent: line } ) ) );
 }
 
-// typeNote takes the text of the note as it is typed, and saves it when typing stops.
-function typeNote() {
-	if ( !cards.has( open ) || !mayChange() ) return;
-	typed.set( open , noteField.value );
-	cards.get( open ).note = noteField.value;
-	clearTimeout( noteTimer );
-	noteTimer = setTimeout( saveNotes , QUIET );
-	showNoteState();
+// showTyped shows what somebody typed in a card that is not there any more, so that they can copy it.
+function showTyped() {
+	const texts = Object.values( typed.get( open ) ?? {} ).map( ( { text } ) => text ).filter( Boolean );
+	byId( "panel-typed" ).hidden = texts.length === 0;
+	byId( "panel-typed-text" ).value = texts.join( "\n\n" );
 }
 
-// saveNotes writes every note that was typed and is not saved.
-function saveNotes() {
-	clearTimeout( noteTimer );
-	for ( const id of typed.keys() ) writeNote( id );
+byId( "panel-typed-copy" ).addEventListener( "click" , () => copyFrom( byId( "panel-typed-text" ) , "panel.copied" ) );
+
+// Pasted text can have more than one line.
+const cleanTitle = ( text ) => text.trim().replace( /\s*\n\s*/g , " " );
+
+// typeText takes a text as it is typed, and saves it when typing stops.
+function typeText( name , text ) {
+	const card = cards.get( open );
+	if ( !card || !mayChange() ) return;
+	const all = typed.get( open ) ?? {};
+	const base = all[ name ]?.base ?? String( card[ name ] ?? "" );
+	// A card without a title could not be opened again, so an empty one is not saved.
+	if ( name === "title" && text === "" ) {
+		delete all.title;
+		card.title = base;
+	} else {
+		all[ name ] = { text , base };
+		card[ name ] = text;
+	}
+	if ( Object.keys( all ).length > 0 ) typed.set( open , all );
+	else typed.delete( open );
+	tellUnsaved();
+	clearTimeout( textTimer );
+	textTimer = setTimeout( saveTexts , QUIET );
+	showTextState();
 }
 
-// writeNote never has two writes of one note at once. If more was typed while one went on,
-// the text that is there at its end is written next, so the last one wins.
-function writeNote( id ) {
+// mergeTyped puts what somebody else wrote into what is typed here and not saved, and shows that.
+function mergeTyped( id ) {
+	const card = cards.get( id );
+	for ( const [ name , one ] of Object.entries( typed.get( id ) ?? {} ) ) {
+		const theirs = String( card[ name ] ?? "" );
+		// What this page itself wrote last is no text of somebody else.
+		if ( theirs !== one.base && theirs !== one.sent ) one.text = host.mergeText( one.base , one.text , theirs );
+		one.base = theirs;
+		card[ name ] = one.text;
+	}
+}
+
+// saveTexts writes every text that was typed and is not saved.
+function saveTexts() {
+	clearTimeout( textTimer );
+	for ( const id of [ ...typed.keys() ] ) {
+		if ( cards.has( id ) ) writeTexts( id );
+		else if ( id !== open ) lose( id );
+	}
+}
+
+// writeTexts never has two writes of one card at once. If more was typed while one went on, the
+// text that is there at its end is written next, so the last one wins.
+function writeTexts( id ) {
 	if ( writing.has( id ) ) return;
-	const text = typed.get( id );
 	writing.add( id );
 	save( async () => {
+		let isAgain = false;
 		try {
-			await host.docs.set( "cards" , id , { note: text } );
+			await sendTexts( id );
 			unwritten.delete( id );
-			if ( typed.get( id ) === text ) typed.delete( id );
+			isAgain = typed.has( id );
 		} catch ( error ) {
-			// There is nobody to write it for any more.
-			if ( error.code === "not_found" ) typed.delete( id );
-			else unwritten.add( id );
-			if ( typed.get( id ) === text && unwritten.has( id ) ) noteTimer = setTimeout( saveNotes , AGAIN );
+			// There is no card to write it to any more.
+			if ( error.code === "not_found" ) lose( id );
+			else {
+				unwritten.add( id );
+				textTimer = setTimeout( saveTexts , AGAIN );
+			}
 		}
 		writing.delete( id );
-		if ( typed.has( id ) && typed.get( id ) !== text ) writeNote( id );
-		showNoteState();
+		if ( isAgain ) writeTexts( id );
+		tellUnsaved();
+		showTextState();
 	} , { undo: () => {
 		// A change before this one failed, so it was dropped and not tried.
 		writing.delete( id );
 		unwritten.add( id );
-		noteTimer = setTimeout( saveNotes , AGAIN );
-		showNoteState();
+		textTimer = setTimeout( saveTexts , AGAIN );
+		showTextState();
 	}});
 }
 
-// showNoteState says that a note is not saved, beside the note while it is open, and on each card.
-function showNoteState() {
-	const text = open !== null && unwritten.has( open ) ? host.text( "panel.note_failed" ) : "";
-	const field = byId( "panel-note-field" );
-	if ( field.error !== text ) {
+// sendTexts writes what is typed in a card now. With the host there, that only works if nobody
+// else changed the card since it was read. Otherwise it is read again and both texts are kept.
+async function sendTexts( id ) {
+	for ( let left = MERGES; ; left-- ) {
+		const all = typed.get( id );
+		if ( !all ) return;
+		const fields = Object.fromEntries( Object.entries( all ).map( ( [ name , { text } ] ) => [ name , text ] ) );
+		const revision = marks.get( id )?.revision;
+		for ( const one of Object.values( all ) ) one.sent = one.text;
+		try {
+			took( id , await host.docs.set( "cards" , id , fields , host.isOnline && revision ? { base_revision: revision } : {} ) );
+		} catch ( error ) {
+			if ( error.code !== "changed" || left <= 1 ) throw error;
+			const { items: [ doc ] } = await host.docs.get( "cards" , [ id ] );
+			if ( !doc || !cards.has( id ) ) throw Object.assign( new Error( "The card is gone." ) , { code: "not_found" } );
+			for ( const one of Object.values( all ) ) delete one.sent;
+			Object.assign( cards.get( id ) , doc.data );
+			marks.set( id , metaOf( doc ) );
+			mergeTyped( id );
+			draw();
+			continue;
+		}
+		// Only what was typed since is left.
+		for ( const [ name , text ] of Object.entries( fields ) ) {
+			if ( all[ name ]?.text === text ) delete all[ name ];
+			else if ( all[ name ] ) Object.assign( all[ name ] , { base: text } );
+		}
+		if ( Object.keys( all ).length === 0 && typed.get( id ) === all ) typed.delete( id );
+		return;
+	}
+}
+
+// lose keeps what was typed in a card that is gone. The open panel shows it, and without that a
+// message leads to it.
+function lose( id ) {
+	unwritten.delete( id );
+	cards.delete( id );
+	stale = true;
+	if ( open === id ) return draw();
+	const text = Object.values( typed.get( id ) ?? {} ).map( ( one ) => one.text ).filter( Boolean ).join( "\n\n" );
+	typed.delete( id );
+	tellUnsaved();
+	if ( text ) tell( "message.card_gone" , "panel.copy" , () => navigator.clipboard.writeText( text ).catch( () => {} ) );
+}
+
+// showTextState says that a text is not saved, beside it while the card is open, and on each card.
+function showTextState() {
+	const all = open !== null && unwritten.has( open ) ? typed.get( open ) ?? {} : {};
+	for ( const name of [ "title" , "note" ] ) {
+		const text = all[ name ] ? host.text( "panel.text_failed" ) : "";
+		const field = byId( `panel-${name}-field` );
+		if ( field.error === text ) continue;
 		field.error = text;
 		if ( text ) host.announce( text ).catch( () => {} );
 	}
 	for ( const [ id , card ] of cards ) if ( unwritten.has( id ) !== faces.get( id )?.classList.contains( "is-lost" ) ) drawFace( id , card );
-}
-
-function saveFields() {
-	saveNotes();
-	if ( !cards.has( open ) || !mayChange() ) return;
-	const fields = {};
-	// Pasted text can have more than one line.
-	const title = titleField.value.trim().replace( /\s*\n\s*/g , " " );
-	if ( titleField.value !== shown.get( titleField ) && title ) fields.title = title;
-	// A card without a title could not be opened again.
-	if ( !title ) titleField.value = shown.get( titleField );
-	if ( Object.keys( fields ).length === 0 ) return;
-	shown.set( titleField , titleField.value );
-	change( open , fields );
 }
 
 const viewOf = ( id ) => `/card/${id}`;
@@ -704,24 +850,31 @@ function showView( view ) {
 	// One that is open is closed by this, and what was typed in it is saved.
 	panel.show( view );
 	open = id;
-	shown.clear();
 	fillPanel();
-	showNoteState();
+	showTextState();
 }
 
 panel.addEventListener( "close" , () => {
 	const id = open;
-	saveFields();
+	saveTexts();
+	// It could be copied until now.
+	if ( !cards.has( id ) ) typed.delete( id );
+	tellUnsaved();
 	open = null;
-	showNoteState();
+	showTextState();
 	// Safari gives a button no focus when it is pressed, so the panel does not know it.
 	faces.get( id )?.querySelector( ".face-title" ).focus();
 });
 
-titleField.addEventListener( "change" , saveFields );
-noteField.addEventListener( "input" , typeNote );
+titleField.addEventListener( "input" , () => typeText( "title" , cleanTitle( titleField.value ) ) );
+noteField.addEventListener( "input" , () => typeText( "note" , noteField.value ) );
 // A blur also comes when the window is left, which the field gets no change for.
-noteField.addEventListener( "blur" , saveNotes );
+noteField.addEventListener( "blur" , saveTexts );
+titleField.addEventListener( "blur" , () => {
+	saveTexts();
+	// What is left there can be empty, or have spaces around it.
+	if ( cards.has( open ) ) titleField.value = titleOf( cards.get( open ) );
+});
 titleField.addEventListener( "keydown" , ( event ) => {
 	// Enter also ends a word that an input method is still putting together.
 	if ( event.key !== "Enter" || event.isComposing ) return;
@@ -830,6 +983,7 @@ async function learnGroup() {
 		names = new Map( members.filter( ( one ) => one.account ).map( ( one ) => [ one.account , one.name ] ) );
 	} catch {
 		// Without it the buttons for managing stay away, and nobody is named.
+		if ( id === current ) namesOf = undefined;
 		return;
 	}
 	if ( id === current ) draw();
@@ -966,6 +1120,17 @@ async function deleteBoard() {
 
 // Sharing
 
+// The groups that were made for a board and are not in its doc yet.
+const made = new Map();
+
+// emptyGroup finds a group that sharing made before it was cut off and the page was loaded again:
+// one with this name that has nobody else in it and that no board has.
+async function emptyGroup( name ) {
+	const taken = new Set( [ ...boards.keys() ].map( groupOf ) );
+	const all = await host.groups.list();
+	return all.find( ( one ) => one.name === name && one.manages && one.members === 1 && !one.is_everyone && !taken.has( one.id ) )?.id ?? null;
+}
+
 // shareBoard makes a group for the board and puts the board and then its cards into it. Each
 // step can be done again, so that pressing the button once more finishes what was cut short.
 async function shareBoard() {
@@ -983,14 +1148,18 @@ async function shareBoard() {
 			// A group that an earlier try made, if the board was put into it but its ID was lost.
 			const { members } = await host.docs.access( "boards" , id );
 			group = members.find( ( member ) => typeof member.group === "string" )?.group ?? null;
+			group ??= made.get( id ) ?? await emptyGroup( nameOfBoard( id ) );
 			if ( group === null ) group = ( await host.groups.create( nameOfBoard( id ) ) ).id;
+			made.set( id , group );
 			try {
-				await host.docs.set( "boards" , id , { group } );
+				await host.docs.set( "boards" , id , { group } , { waits: false } );
 			} catch ( error ) {
-				await host.groups.delete( group ).catch( () => {} );
+				// If it cannot be deleted either, the next try uses it.
+				await host.groups.delete( group ).then( () => made.delete( id ) , () => {} );
 				throw error;
 			}
 			entry.data.group = group;
+			manages.set( id , true );
 		}
 		await host.docs.putInGroup( "boards" , [ id ] , group );
 		const docs = await host.docs.list( "cards" , { fields: [ "board" ] } );
@@ -1001,12 +1170,12 @@ async function shareBoard() {
 			await host.docs.putInGroup( "cards" , ids.slice( at , at + CHUNK ) , group );
 			sharing.done = Math.min( ids.length , at + CHUNK );
 		}
-		await host.docs.set( "boards" , id , { shared: true } );
+		await host.docs.set( "boards" , id , { shared: true } , { waits: false } );
 		entry.data.shared = true;
 		manages.set( id , true );
 		tell( "share.done" , "share.people" , openPeople );
 	} catch {
-		tell( "share.failed" );
+		tell( "share.failed" , "message.try_again" , () => { if ( current === id ) shareBoard(); } );
 	} finally {
 		sharing = null;
 		stale = true;
@@ -1049,16 +1218,17 @@ async function viewLink() {
 	if ( opener?.isConnected ) opener.focus();
 }
 
-byId( "link-copy" ).addEventListener( "click" , async () => {
-	const field = byId( "link-address" );
+async function copyFrom( field , said ) {
 	field.select();
 	try {
 		await navigator.clipboard.writeText( field.value );
 	} catch {
 		document.execCommand( "copy" );
 	}
-	host.announce( host.text( "link.copied" ) ).catch( () => {} );
-});
+	host.announce( host.text( said ) ).catch( () => {} );
+}
+
+byId( "link-copy" ).addEventListener( "click" , () => copyFrom( byId( "link-address" ) , "link.copied" ) );
 
 byId( "share-button" ).addEventListener( "click" , shareBoard );
 byId( "people-button" ).addEventListener( "click" , openPeople );
@@ -1097,11 +1267,18 @@ host.onChange( refresh );
 board.addEventListener( "retry" , start );
 // A page that was hidden reads everything again, and one that is shown again saves what is typed.
 document.addEventListener( "visibilitychange" , () => {
-	if ( document.hidden ) saveNotes();
+	if ( document.hidden ) saveTexts();
 	else start();
 });
 // Leaving the page is not always a blur.
-addEventListener( "pagehide" , saveNotes );
+addEventListener( "pagehide" , saveTexts );
+// The host waits a moment for it. A card that could not be saved gets another try.
+host.on( "leave" , () => {
+	saveTexts();
+	for ( const [ id , card ] of [ ...lost ] ) create( id , card );
+});
+// What was asked in vain is asked again.
+host.on( "online" , ( { isOnline } ) => { if ( isOnline && current !== null && namesOf === undefined ) learnGroup(); } );
 await start();
 
 // The list of the card with the focus gets the new one, or else the one that is seen first.

@@ -286,10 +286,10 @@ test( "nothing is made of a card that was never saved" , async ( { owner } ) => 
 test( "the message goes away once the board is read again" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
 	const comeBack = () => frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
-	await owner.route( "**/_host/sealed" , ( route ) => route.abort() );
+	await breakCalls( owner , "docs" );
 	await comeBack();
 	await expect( messageOf( frame ) ).toContainText( "cannot be read" );
-	await owner.unroute( "**/_host/sealed" );
+	await mendCalls( owner );
 	await comeBack();
 	// Long before it would go by itself.
 	await expect( messageOf( frame ) ).toBeHidden( { timeout: 4000 } );
@@ -532,19 +532,19 @@ test( "another device changes a note that is not being edited, and never one tha
 	await elsewhere( "from another device" );
 	await expect( note ).toHaveValue( "from another device" );
 
-	// What was typed is not saved, and nothing that is read replaces it.
+	// What was typed is not saved. What is read is put together with it and never replaces it.
 	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await note.fill( "typed here" );
 	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	await elsewhere( "again from another device" );
 	await owner.waitForTimeout( 500 );
-	await expect( note ).toHaveValue( "typed here" );
+	await expect( note ).toHaveValue( "again from another device typed here" );
 	await frame.getByLabel( "Title" ).focus();
 	await elsewhere( "and once more" );
 	await owner.waitForTimeout( 500 );
-	await expect( note ).toHaveValue( "typed here" );
+	await expect( note ).toHaveValue( "and once more typed here" );
 	await mendCalls( owner );
-	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "typed here" ] );
+	await expect.poll( () => noteOf( frame ) , { timeout: 15_000 } ).toEqual( [ "and once more typed here" ] );
 });
 
 // Cards that are added
@@ -853,4 +853,16 @@ test( "a board is looked at as it was, and put back to that" , async ( { owner }
 	await expect.poll( async () => all( await frameOf( owner ) ) ).toEqual( before );
 	await owner.keyboard.press( "ControlOrMeta+z" );
 	await expect.poll( async () => all( await frameOf( owner ) ) ).toEqual( after );
+});
+
+test( "the card after a deleted one is there to be pressed" , async ( { owner } ) => {
+	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } , { title: "Eggs" } ] );
+	await frame.getByRole( "button" , { name: "Milk" , exact: true } ).click();
+	await frame.getByRole( "button" , { name: "Delete card" } ).click();
+	await expect( titles( frame , "todo" ) ).toHaveText( [ "Bread" , "Eggs" ] );
+	await expect.poll( () => viewOf( frame ) ).toBe( "/" );
+	await frame.getByRole( "button" , { name: "Bread" , exact: true } ).click();
+	await expect.poll( () => viewOf( frame ) ).toMatch( /^\/card\// );
+	// This leaves out what the browser does not draw.
+	expect( await frame.locator( '.list[data-list="todo"]' ).evaluate( ( list ) => list.innerText ) ).toMatch( /Bread[^]*Eggs/ );
 });
