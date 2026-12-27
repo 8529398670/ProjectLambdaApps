@@ -1,6 +1,6 @@
 // What becomes of the slides once they are found: which are used, what part of them is shown, and
 // the files that are made of them.
-import { appFrameOf , breakCalls , dataOf , expect , exportAs , exportBoth , FOUND , mendCalls , message , openDeck , picks , saved , test } from "./slides.js";
+import { appFrameOf , dataOf , expect , exportAs , exportBoth , FOUND , mendCalls , message , openDeck , picks , refuseCalls , saved , test } from "./slides.js";
 
 const used = ( frame ) => picks( frame ).evaluateAll( ( fields ) => fields.map( ( field ) => field.checked ? "x" : "-" ).join( "" ) );
 const state = ( frame ) => frame.locator( "#video-state-text" );
@@ -17,6 +17,8 @@ test( "slides are left out and taken back, one by one and several at once" , asy
 	await picks( frame ).nth( 2 ).click();
 	await frame.locator( ".slide-time" ).nth( 3 ).click( { modifiers: [ "Shift" ] } );
 	expect( await used( frame ) ).toBe( "x-xx-x" );
+	// The browser asks before it leaves a page that is still saving, and a test is not asked.
+	await expect.poll( async () => ( await dataOf( frame , id ) ).left_out.length ).toBe( 2 );
 	await owner.reload();
 	const again = await appFrameOf( owner );
 	await expect.poll( () => used( again ) ).toBe( "x-xx-x" );
@@ -47,7 +49,7 @@ test( "undo takes back what was picked without loading the page again" , async (
 
 test( "a pick that was not saved says so and goes back" , async ( { owner } ) => {
 	const { frame } = await openDeck( owner );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await picks( frame ).nth( 1 ).click();
 	await expect( message( frame ) ).toContainText( "The change was not saved." );
 	await expect.poll( () => used( frame ) ).toBe( "xxxxxx" );

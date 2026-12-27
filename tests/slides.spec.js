@@ -1,6 +1,6 @@
 import { mkdirSync , writeFileSync } from "node:fs";
 import path from "node:path";
-import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , LONGER , mendCalls , message , openSlides , stopInTheMiddle , test } from "./slides.js";
+import { addVideo , appFrameOf , breakCalls , expect , expectSlides , FOUND , lecture , LONGER , mendCalls , message , openSlides , refuseCalls , stopInTheMiddle , test } from "./slides.js";
 
 const cards = ( frame ) => frame.locator( ".slide-card" );
 
@@ -101,7 +101,7 @@ const videos = ( frame ) => frame.evaluate( async () => ( await host.docs.list( 
 
 test( "a video that was not deleted says so, is there again, and can be tried again" , async ( { owner } ) => {
 	const frame = await openVideo( owner );
-	await breakCalls( owner , "^docs\\.(delete|batch)$" );
+	await refuseCalls( owner , "^docs\\.(delete|batch)$" );
 	await frame.locator( "#video-delete" ).click();
 	await expect( message( frame ) ).toContainText( "The video was not deleted." );
 	await expect( frame.locator( ".row-button" ) ).toHaveCount( 1 );

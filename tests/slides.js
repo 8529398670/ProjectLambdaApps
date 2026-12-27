@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { appFrameOf , expect } from "../../ProjectLambda/tests/browser/fixtures.js";
 
-export { appFrameOf , breakCalls , expect , mendCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
+export { appFrameOf , breakCalls , expect , mendCalls , refuseCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
 export { checkOf , LONG , SIZES } from "../../ProjectLambda/tests/browser/fits.js";
 
 const made = new Map();

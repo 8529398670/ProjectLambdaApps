@@ -1,5 +1,5 @@
 // What people do with the board.
-import { breakCalls , callsOf , expect , frameOf , mendCalls , openBoard , test } from "./board.js";
+import { breakCalls , callsOf , expect , frameOf , mendCalls , openBoard , refuseCalls , test } from "./board.js";
 
 const SIZES = { computer: { width: 1280 , height: 800 } , phone: { width: 375 , height: 667 } };
 
@@ -252,7 +252,7 @@ test( "a title that is HTML is shown as text" , async ( { owner } ) => {
 
 test( "a card that is not saved stays, with a message and a way to try again" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
@@ -269,13 +269,13 @@ test( "a card that is not saved stays, with a message and a way to try again" , 
 
 test( "nothing is made of a card that was never saved" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await owner.route( "**/_host/sealed" , ( route ) => route.abort() );
+	await refuseCalls( owner , "^docs\\." );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
 	await expect( messageOf( frame ) ).toContainText( "That was not saved, and the board cannot be read" );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
-	await owner.unroute( "**/_host/sealed" );
+	await mendCalls( owner );
 	await frame.getByRole( "button" , { name: "Done: Bread" } ).click();
 	await expect( messageOf( frame ) ).toContainText( "That was not saved. The board shows" );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
@@ -484,7 +484,7 @@ test( "one note is never written twice at once, and the last text wins" , async 
 
 test( "a note that cannot be saved stays, says so, and is saved when the line is back" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" , note: "old" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await titles( frame , "todo" ).click();
 	const note = frame.getByLabel( "Note" );
 	await note.fill( "half an hour of writing" );
@@ -504,7 +504,7 @@ test( "a note that cannot be saved stays, says so, and is saved when the line is
 
 test( "a note that failed is told on its card when the panel is closed" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await titles( frame , "todo" ).click();
 	await frame.getByLabel( "Note" ).fill( "kept" );
 	await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
@@ -532,7 +532,7 @@ test( "another device changes a note that is not being edited, and never one tha
 	await expect( note ).toHaveValue( "from another device" );
 
 	// What was typed is not saved, and nothing that is read replaces it.
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await note.fill( "typed here" );
 	await expect( frame.locator( "#panel-note-field .host-field-error" ) ).toBeVisible();
 	await elsewhere( "again from another device" );
@@ -550,7 +550,7 @@ test( "another device changes a note that is not being edited, and never one tha
 
 test( "cards that were not saved stay, say so, and can be sent again" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	for ( const title of [ "Bread" , "Eggs" ] ) {
 		await field.fill( title );
@@ -570,7 +570,7 @@ test( "cards that were not saved stay, say so, and can be sent again" , async ( 
 
 test( "a card that was not saved can be deleted without asking the host" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
@@ -658,8 +658,10 @@ test( "every task with the keyboard alone" , async ( { owner , browserName } ) =
 	const press = async ( ...keys ) => { for ( const key of keys ) await owner.keyboard.press( key ); };
 	const button = ( name ) => frame.getByRole( "button" , { name , exact: true } );
 
-	// From the bar to the page, and add.
-	await press( "ControlOrMeta+/" , "n" );
+	// From the bar to the page, and add. The next key counts in the bar only once that has the focus.
+	await press( "ControlOrMeta+/" );
+	await expect( owner.locator( "#bar-home" ) ).toBeFocused();
+	await press( "n" );
 	await expect( frame.getByRole( "textbox" , { name: "Add a card to To do" } ) ).toBeFocused();
 	for ( const title of [ "Bread" , "Soap" ] ) {
 		await owner.keyboard.type( title );
@@ -759,7 +761,7 @@ test( "Undo in the message brings a deleted card back, and only that" , async ( 
 test( "a deletion that fails takes nothing else back" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
 	await titles( frame , "todo" ).first().click();
-	await breakCalls( owner , "^docs\\.(delete|put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(delete|put|batch)$" );
 	await frame.getByRole( "button" , { name: "Delete card" } ).click();
 	await expect( messageOf( frame ) ).toContainText( "That was not saved." );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
@@ -788,7 +790,7 @@ test( "the board shows how it was" , async ( { owner } ) => {
 
 test( "a note that waits behind a change that failed is still saved" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(put|batch)$" );
+	await refuseCalls( owner , "^docs\\.(put|batch)$" );
 	await titles( frame , "todo" ).click();
 	// All in one step, so that the note is in the queue behind the change that fails.
 	await frame.evaluate( () => {

@@ -1,6 +1,6 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer. Each test also
 // leaves a picture of every screen in test-results/.
-import { breakCalls , checkOf , expect , frameOf , LONG , mendCalls , openBoard , SIZES , test } from "./board.js";
+import { checkOf , expect , frameOf , LONG , mendCalls , openBoard , refuseCalls , SIZES , test } from "./board.js";
 
 const BOARD = { also: ".face" , column: ".list" , scrolls: ".list-cards, [role=menu]" , menu: "[role=menu]" };
 
@@ -47,7 +47,7 @@ for ( const [ name , viewport ] of Object.entries( { phone: { width: 360 , heigh
 			const check = checkOf( owner , info , viewport.width < 1000 , BOARD );
 			const { frame , ids } = await openBoard( owner , [ { title: "word ".repeat( 600 ) } , { title: "x".repeat( 3000 ) } , { title: "Milk" } ] );
 			await frame.locator( ".face" ).first().waitFor();
-			await breakCalls( owner , "^docs\\.(put|batch)$" );
+			await refuseCalls( owner , "^docs\\.(put|batch)$" );
 			const field = frame.locator( ".list-add input" ).first();
 			await field.fill( "Bread" );
 			await field.press( "Enter" );

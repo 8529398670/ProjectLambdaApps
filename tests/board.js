@@ -2,7 +2,7 @@
 // with it, come from the host's own tests, in the folder beside this repo.
 import { frameOf } from "../../ProjectLambda/tests/browser/fixtures.js";
 
-export { breakCalls , callsOf , expect , frameOf , mendCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
+export { breakCalls , callsOf , expect , frameOf , mendCalls , refuseCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
 export { checkOf , LONG , SIZES } from "../../ProjectLambda/tests/browser/fits.js";
 
 // openBoard starts with these cards and no others. The board itself is never
