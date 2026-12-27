@@ -17,6 +17,22 @@ const slidesOf = ( video ) => Array.isArray( video.data.slides ) ? video.data.sl
 const leftOutOf = ( video ) => new Set( Array.isArray( video.data.left_out ) ? video.data.left_out : [] );
 const exportOf = ( video , kind ) => typeof video.data.exports?.[ kind ]?.file === "string" ? video.data.exports[ kind ] : null;
 
+// Who may change a video: somebody who has it alone, or with the right to change. A video that was
+// shared to be read, or to add to, is only looked at.
+const canChange = ( video ) => host.me.role !== "viewer" && ( !video.can || video.can === "change" );
+
+// What runs on a video is in its doc, so that everybody who has it sees that, and only one run of a
+// kind goes on. A run writes its beat now and then. One that has not for two and a half minutes is dead, and
+// somebody can take its place. One that has not begun yet may wait for its turn for longer.
+const RUN_ALIVE = 150_000;
+const RUN_QUEUED = 300_000;
+const runsOf = ( video ) => video.data.runs && typeof video.data.runs === "object" && !Array.isArray( video.data.runs ) ? video.data.runs : {};
+const runOf = ( video , kind ) => typeof runsOf( video )[ kind ]?.id === "string" ? runsOf( video )[ kind ] : null;
+const isLive = ( run ) => Boolean( run ) && Math.abs( Date.now() - Date.parse( run.beat ) ) < ( run.text === "waiting" ? RUN_QUEUED : RUN_ALIVE );
+// The run that somebody else started and that goes on, as its kind and what the doc says of it.
+const exportingOf = ( video ) => KINDS.map( ( kind ) => ( { kind , run: runOf( video , kind ) } ) ).find( ( { run } ) => isLive( run ) ) ?? null;
+const timeNow = () => new Date().toISOString().replace( /\.\d+Z$/ , "Z" );
+
 // The host only says in which second a doc was made, and many videos can come at once.
 const addedAt = ( video ) => Date.parse( video.data.added_at ) || Date.parse( video.created_at );
 
@@ -75,21 +91,27 @@ const watched = new Set();
 // The last search in each video that is over and whose slides were read. One can be over and the
 // slides not there, such as after an undo.
 const known = new Map();
+// The runs that this page put into the docs, by video.
+const ownRuns = new Map();
 
-// Nothing else may change a video while its slides are exported.
-const isBusy = ( id ) => exports.has( id ) && !exports.get( id ).error;
+// Nothing else may change a video while its slides are exported, whoever does that.
+const isBusy = ( id ) => exports.has( id ) && !exports.get( id ).error || videos.has( id ) && exportingOf( videos.get( id ) ) !== null;
 const percentOf = ( job ) => Math.floor( job.done * 100 );
 
-// stateOf says it in words, with percent while something goes on.
+// stateOf says it in words, with percent while something goes on. canChoose and canFind are for
+// somebody who may change the video.
 function stateOf( video ) {
 	if ( uploads.has( video.id ) ) return { text: host.text( "state.uploading" ) , percent: uploads.get( video.id ).percent };
-	if ( !fileOf( video ) ) return { text: host.text( "state.stopped" ) , canChoose: true };
+	if ( !fileOf( video ) ) return { text: host.text( "state.stopped" ) , canChoose: canChange( video ) };
 	const job = finds.get( video.id );
 	if ( job?.state === "waiting" ) return { text: host.text( "state.waiting" ) , percent: 0 };
 	if ( job?.state === "running" ) return { text: host.text( `state.${job.text}` ) || host.text( "state.looking" ) , percent: percentOf( job ) };
+	// A search of this page that failed has nothing to wait for, whatever the doc still says.
+	const found = job?.error ? null : runOf( video , "find" );
+	if ( !slidesOf( video ) && isLive( found ) ) return { text: host.text( `state.${found.text}` ) || host.text( "state.looking" ) , percent: Math.floor( ( Number( found.done ) || 0 ) * 100 ) };
 	if ( slidesOf( video ) ) return { text: countOf( video ) };
-	if ( job?.error ) return { text: host.text( "state.failed" ) , failed: job.error , canFind: true };
-	return { text: host.text( "state.ready" ) , canFind: true };
+	if ( job?.error ) return { text: host.text( "state.failed" ) , failed: job.error , canFind: canChange( video ) };
+	return { text: host.text( "state.ready" ) , canFind: canChange( video ) };
 }
 
 const isOver = ( { state } ) => ![ "waiting" , "running" ].includes( state );
@@ -139,6 +161,8 @@ async function watchFind( id ) {
 	} finally {
 		watched.delete( id );
 	}
+	// A search that failed was not able to give its place back, so this does.
+	if ( finds.get( id )?.error ) await giveBackOwn( id , "find" , ownRuns.get( id ) );
 	await readAgain( id );
 }
 
@@ -147,10 +171,67 @@ function logRefusal( lambda , { code , status , source } ) {
 	host.log( "warn" , "A job did not start." , { lambda , code , status , source } ).catch( () => {} );
 }
 
+// takeRun puts a run of this kind into the doc, so that nobody else starts one. It gives the job's
+// input and whether it worked, and not if a live one is there. The doc is only written if nobody
+// changed it since it was read.
+async function takeRun( id , kind ) {
+	const run = Array.from( crypto.getRandomValues( new Uint8Array( 12 ) ) , ( byte ) => byte.toString( 16 ).padStart( 2 , "0" ) ).join( "" );
+	for ( let tries = 0; tries < 3; tries++ ) {
+		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
+		if ( !video ) throw new Error( "The video is not there." );
+		if ( isLive( runOf( video , kind ) ) ) return null;
+		const [ now , others ] = [ timeNow() , Object.entries( runsOf( video ) ).filter( ( [ , one ] ) => isLive( one ) ) ];
+		const entry = { id: run , by: host.me.name , who: host.me.id , at: now , beat: now , done: 0 , text: "waiting" };
+		try {
+			await host.docs.set( "videos" , id , { runs: { ...Object.fromEntries( others ) , [ kind ]: entry } } , { base_revision: video.revision } );
+			return run;
+		} catch ( error ) {
+			if ( error.code !== "changed" ) throw error;
+		}
+	}
+	throw new Error( "The video keeps changing." );
+}
+
+// giveBack leaves the place of a run that did not start or did not end, if it is still this one's.
+async function giveBack( id , kind , run ) {
+	try {
+		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
+		if ( video && runOf( video , kind )?.id === run ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision } );
+	} catch {
+		// Without beats the place is free a little later anyway.
+	}
+}
+
+// giveBackOwn does it for a run of this person, also one of before a reload, whose name is not known.
+async function giveBackOwn( id , kind , run ) {
+	try {
+		const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
+		const found = video && runOf( video , kind );
+		if ( found && ( found.id === run || found.who === host.me.id ) ) await host.docs.remove( "videos" , id , [ `/runs/${kind}` ] , { base_revision: video.revision } );
+	} catch {
+		// Without beats the place is free a little later anyway.
+	}
+}
+
 async function find( id ) {
 	finds.delete( id );
 	try {
-		await host.start( FIND , { video: id } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+		const run = await host.group( host.text( "state.looking" ) , async () => {
+			const taken = await takeRun( id , "find" );
+			if ( taken === null ) return null;
+			try {
+				await host.start( FIND , { video: id , run: taken } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+			} catch ( error ) {
+				await giveBack( id , "find" , taken );
+				throw error;
+			}
+			return taken;
+		});
+		if ( run === null ) {
+			tell( "message.running_find" );
+			return show();
+		}
+		ownRuns.set( id , run );
 	} catch ( error ) {
 		logRefusal( FIND , error );
 		tellAgain( "message.not_started" , () => find( id ) );
@@ -173,7 +254,7 @@ async function upload( id , file ) {
 				uploads.get( id ).percent = Math.floor( sent / Math.max( 1 , size ) * 100 );
 				drawState( id );
 			},
-		} );
+		});
 		await host.docs.set( "videos" , id , { file: name } );
 	} catch {
 		uploads.delete( id );
@@ -222,7 +303,10 @@ let isCropping = false;
 // read gives the videos that a view needs, once everything that was changed here is saved.
 async function read( id ) {
 	for ( ;; ) {
-		await queue;
+		// A change that was made while this waited is not saved yet either.
+		const waiting = queue;
+		await waiting;
+		if ( queue !== waiting ) continue;
 		const before = changes;
 		const all = id ? ( await host.docs.get( "videos" , [ id ] ) ).items : await host.docs.list( "videos" );
 		if ( changes === before ) return all.filter( ( video ) => !removed.has( video.id ) );
@@ -253,7 +337,7 @@ async function show() {
 	drawn = view;
 	open = id ?? null;
 	const slides = id && videos.has( id ) ? slidesOf( videos.get( id ) ) ?? [] : [];
-	isCropping = place === "crop" && slides.length > 0;
+	isCropping = place === "crop" && slides.length > 0 && canChange( videos.get( id ) );
 	number = slides[ place - 1 ] ? Number( place ) : 0;
 	page.state = "";
 	byId( "list" ).hidden = Boolean( id );
@@ -269,6 +353,17 @@ async function show() {
 	if ( before.view !== null && before.view !== view ) focusAfter( before );
 	for ( const video of videos.values() ) if ( fileOf( video ) && !slidesOf( video ) && !finds.get( video.id )?.error ) watchFind( video.id );
 	if ( slides.length > 0 ) watchExport( id );
+	watchBeats();
+}
+
+// A run that does not write any more only shows as dead once somebody looks, so the page looks
+// again while any run is shown.
+let beating = 0;
+
+function watchBeats() {
+	clearTimeout( beating );
+	const isShown = [ ...videos.values() ].some( ( video ) => [ "find" , ...KINDS ].some( ( kind ) => isLive( runOf( video , kind ) ) ) );
+	if ( isShown ) beating = setTimeout( show , RUN_ALIVE / 10 );
 }
 
 // focusAfter goes on where the person was, if what had the focus is not on the screen any more.
@@ -339,6 +434,7 @@ function drawList() {
 	byId( "list-empty" ).hidden = all.length > 0;
 	for ( const video of all ) {
 		rows.get( video.id ).querySelector( ".row-title" ).textContent = titleOf( video );
+		rows.get( video.id ).querySelector( ".row-shared" ).hidden = !video.list;
 		drawState( video.id );
 	}
 }
@@ -358,17 +454,17 @@ byId( "choose" ).addEventListener( "change" , ( { target } ) => {
 	message.close();
 	if ( chosenFor ) upload( chosenFor , target.files[ 0 ] );
 	else add( [ ...target.files ] );
-} );
+});
 document.addEventListener( "dragover" , ( event ) => {
 	event.preventDefault();
 	byId( "drop" ).classList.add( "is-over" );
-} );
+});
 document.addEventListener( "dragleave" , ( event ) => { if ( !event.relatedTarget ) byId( "drop" ).classList.remove( "is-over" ); } );
 document.addEventListener( "drop" , ( event ) => {
 	event.preventDefault();
 	byId( "drop" ).classList.remove( "is-over" );
 	if ( event.dataTransfer.files.length > 0 && open === null ) add( [ ...event.dataTransfer.files ] );
-} );
+});
 
 // Pictures
 
@@ -429,7 +525,7 @@ function cardOf( file ) {
 		if ( !event.shiftKey || event.target.matches( "input" ) ) return;
 		event.preventDefault();
 		card.querySelector( "input" ).click();
-	} );
+	});
 	cards.set( file , card );
 	return card;
 }
@@ -440,6 +536,12 @@ function drawVideo() {
 	byId( "video-missing" ).hidden = Boolean( video );
 	if ( !video ) return;
 	byId( "video-title" ).textContent = titleOf( video );
+	const mayChange = canChange( video );
+	byId( "video-read-only" ).hidden = mayChange;
+	byId( "video-delete" ).hidden = !mayChange;
+	byId( "video-hint-text" ).textContent = host.text( mayChange ? "video.hint" : "video.hint_read" );
+	byId( "video-hint-keys" ).hidden = !mayChange;
+	for ( const name of [ "video-here" , "video-share" ] ) if ( byId( name ).getAttribute( "doc" ) !== open ) byId( name ).setAttribute( "doc" , open );
 	const slides = slidesOf( video ) ?? [];
 	const files = new Set( slides.map( ( { file } ) => file ) );
 	for ( const file of [ ...cards.keys() ] ) if ( cardsOf !== open || !files.has( file ) ) dropCard( file );
@@ -457,11 +559,13 @@ function drawVideo() {
 		card.querySelector( ".slide-open" ).setAttribute( "aria-label" , host.text( "video.slide" , values ) );
 		card.querySelector( "input" ).setAttribute( "aria-label" , host.text( "video.pick" , values ) );
 	}
-	for ( const name of [ "video-hint" , "video-export" , "video-crop" ] ) byId( name ).hidden = slides.length === 0;
+	byId( "video-hint" ).hidden = slides.length === 0;
+	for ( const name of [ "video-export" , "video-crop" ] ) byId( name ).hidden = slides.length === 0 || !mayChange;
 	drawPicks();
 	drawFiles();
 	drawExport( open );
 	drawState( open );
+	noticeExports( video );
 }
 
 // Which slides are used
@@ -478,13 +582,13 @@ function drawPicks() {
 	for ( const [ file , card ] of cards ) {
 		const field = card.querySelector( "input" );
 		field.checked = !leftOut.has( file );
-		field.disabled = isBusy( open );
+		field.disabled = isBusy( open ) || !canChange( video );
 		card.classList.toggle( "is-left-out" , leftOut.has( file ) );
 	}
 	if ( number === 0 ) return;
 	const isLeftOut = leftOut.has( slidesOf( video )[ number - 1 ].file );
 	byId( "slide-pick" ).checked = !isLeftOut;
-	byId( "slide-pick" ).disabled = isBusy( open );
+	byId( "slide-pick" ).disabled = isBusy( open ) || !canChange( video );
 	byId( "slide-part" ).classList.toggle( "is-left-out" , isLeftOut );
 }
 
@@ -492,6 +596,7 @@ function drawPicks() {
 // that was changed before.
 function pickAt( at , isUsed ) {
 	const video = videos.get( open );
+	if ( !canChange( video ) ) return;
 	const from = hasShift && lastPicked >= 0 && number === 0 ? lastPicked : at;
 	const leftOut = leftOutOf( video );
 	const files = slidesOf( video )
@@ -531,22 +636,53 @@ const nameOf = ( kind ) => host.text( `export.${kind}` );
 function drawExport( id ) {
 	if ( id !== open ) return;
 	const job = exports.get( id );
+	const video = videos.get( id );
+	const isMine = Boolean( job ) && !job.error;
+	// Somebody else's, or one that this page did not start.
+	const other = !isMine && video ? exportingOf( video ) : null;
 	const [ state , cancel , start ] = [ byId( "export-state" ) , byId( "export-cancel" ) , byId( "video-export" ) ];
 	const hadFocus = document.hasFocus() && ( document.activeElement === cancel || document.activeElement === start );
 	state.hidden = !isBusy( id );
 	start.disabled = isBusy( id );
+	cancel.hidden = !isMine;
 	byId( "export-failed" ).hidden = !job?.error;
 	byId( "export-failed" ).textContent = job?.error ?? "";
-	if ( isBusy( id ) ) {
-		const text = host.text( `export.${job.state === "running" ? job.text : "waiting"}` ) || host.text( "export.loading" );
-		if ( byId( "export-text" ).textContent !== text ) byId( "export-text" ).textContent = text;
-		byId( "export-progress" ).value = percentOf( job );
-		byId( "export-progress" ).setAttribute( "aria-label" , text );
+	if ( isMine || other ) {
+		const step = isMine ? job.state === "running" ? job.text : "waiting" : other.run.text;
+		const text = host.text( `export.${step}` ) || host.text( "export.loading" );
+		const said = isMine ? text : host.text( "export.by_other" , { name: String( other.run.by ?? "" ).trim() || host.text( "export.somebody" ) , kind: nameOf( other.kind ) , step: text } );
+		if ( byId( "export-text" ).textContent !== said ) byId( "export-text" ).textContent = said;
+		byId( "export-progress" ).value = isMine ? percentOf( job ) : Math.floor( ( Number( other.run.done ) || 0 ) * 100 );
+		byId( "export-progress" ).setAttribute( "aria-label" , said );
 	}
 	// The button that was pressed is gone now.
-	if ( hadFocus ) ( isBusy( id ) ? cancel : start ).focus();
+	if ( hadFocus ) ( isMine ? cancel : start ).focus();
 	drawPicks();
 	if ( isCropping ) drawCropBusy();
+}
+
+// The file that the doc had of each kind when this page saw somebody else's run of it begin, by the
+// video and the kind. It tells how the run ended.
+const seenExports = new Map();
+let noticed = null;
+
+// noticeExports says how an export of somebody else ended, once the page has seen it go on.
+function noticeExports( video ) {
+	if ( noticed !== video.id ) seenExports.clear();
+	noticed = video.id;
+	for ( const kind of KINDS ) {
+		const [ run , isMine ] = [ runOf( video , kind ) , exports.has( video.id ) && !exports.get( video.id ).error ];
+		if ( isMine ) seenExports.delete( kind );
+		else if ( isLive( run ) ) {
+			if ( !seenExports.has( kind ) ) seenExports.set( kind , exportOf( video , kind )?.file ?? "" );
+		} else if ( seenExports.has( kind ) ) {
+			const before = seenExports.get( kind );
+			seenExports.delete( kind );
+			const made = exportOf( video , kind );
+			if ( made && made.file !== before ) tell( "export.ready" , { values: { kind: nameOf( kind ) } , button: "export.save" , run: () => saveExport( video , kind ) } );
+			else tell( "export.stopped" , { values: { kind: nameOf( kind ) } } );
+		}
+	}
 }
 
 // What the rows of the files show now.
@@ -568,7 +704,7 @@ function drawFiles() {
 		row.querySelector( "button" ).setAttribute( "aria-label" , host.text( "export.save_kind" , { kind: nameOf( kind ) } ) );
 		row.querySelector( "button" ).addEventListener( "click" , () => saveExport( video , kind ) );
 		return row;
-	} ) );
+	}));
 }
 
 async function saveExport( video , kind ) {
@@ -582,7 +718,7 @@ async function saveExport( video , kind ) {
 
 async function askExport() {
 	const video = videos.get( open );
-	if ( !open || !video || number > 0 || isCropping || !slidesOf( video )?.length || byId( "export" ).isOpen ) return;
+	if ( !open || !video || !canChange( video ) || number > 0 || isCropping || !slidesOf( video )?.length || byId( "export" ).isOpen ) return;
 	if ( isBusy( open ) ) return tell( "message.busy" );
 	const leftOut = leftOutOf( video );
 	if ( slidesOf( video ).every( ( { file } ) => leftOut.has( file ) ) ) return tell( "message.no_slides" );
@@ -598,8 +734,20 @@ async function startExport( id , options ) {
 	drawExport( id );
 	await queue;
 	let job;
+	let run;
 	try {
-		job = await host.start( EXPORT , { video: id , ...options } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+		// The place in the doc and the job are one step for Undo.
+		run = await host.group( host.text( "export.heading" ) , async () => {
+			const taken = await takeRun( id , options.kind );
+			if ( taken === null ) return null;
+			try {
+				job = await host.start( EXPORT , { video: id , ...options , run: taken } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+			} catch ( error ) {
+				await giveBack( id , options.kind , taken );
+				throw error;
+			}
+			return taken;
+		});
 	} catch ( error ) {
 		logRefusal( EXPORT , error );
 		exports.delete( id );
@@ -607,12 +755,23 @@ async function startExport( id , options ) {
 		tellAgain( "message.not_exported" , () => startExport( id , options ) );
 		return;
 	}
+	if ( run === null ) {
+		// Somebody else was first. What they do shows in the doc.
+		exports.delete( id );
+		tell( "message.running" );
+		await show();
+		return;
+	}
+	Object.assign( exports.get( id ) , { run , kind: options.kind } );
 	if ( exports.get( id ).isUnwanted ) host.cancel( job ).catch( () => {} );
 	await followExport( id , { id: job , state: "waiting" } );
 }
 
 async function followExport( id , job ) {
+	const { run , kind: started } = exports.get( id ) ?? {};
 	const result = await follow( exports , id , job , drawExport );
+	// A run that ended badly may not have left its place.
+	if ( result === null && run ) await giveBack( id , started , run );
 	drawExport( id );
 	await readAgain( id );
 	const video = videos.get( id );
@@ -641,7 +800,7 @@ byId( "export-cancel" ).addEventListener( "click" , () => {
 	// Without an ID it is only just being started.
 	if ( job?.id ) host.cancel( job.id ).catch( () => {} );
 	else if ( job ) job.isUnwanted = true;
-} );
+});
 
 byId( "video-back" ).addEventListener( "click" , () => go( "/" , { back: true } ) );
 byId( "video-choose" ).addEventListener( "click" , () => choose( open ) );
@@ -717,7 +876,7 @@ byId( "slide-save" ).addEventListener( "click" , async () => {
 	} catch {
 		tell( "message.not_saved" );
 	}
-} );
+});
 
 // Cropping
 
@@ -730,17 +889,17 @@ const stage = stageOf( {
 	onKeys: ( values ) => host.announce( host.text( "crop.now" , values ) ),
 	onCrop( crop ) {
 		const video = videos.get( cropped );
-		if ( !video || isBusy( cropped ) || JSON.stringify( cropOf( video.data.crop ) ) === JSON.stringify( crop ) ) return;
+		if ( !video || !canChange( video ) || isBusy( cropped ) || JSON.stringify( cropOf( video.data.crop ) ) === JSON.stringify( crop ) ) return;
 		video.data.crop = crop;
 		const { id } = video;
 		save( () => host.docs.set( "videos" , id , { crop } ) );
 	},
-} );
+});
 // The video on the stage. Its last change can be saved after the person left.
 let cropped = null;
 
 function openCrop() {
-	if ( open && !isCropping && slidesOf( videos.get( open ) )?.length ) go( `/video/${open}/crop` );
+	if ( open && !isCropping && slidesOf( videos.get( open ) )?.length && canChange( videos.get( open ) ) ) go( `/video/${open}/crop` );
 }
 
 function drawCrop() {

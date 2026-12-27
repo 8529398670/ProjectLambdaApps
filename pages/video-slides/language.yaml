@@ -5,6 +5,7 @@ list:
   empty: There are no videos yet.
   untitled: Untitled
   progress: "{text} {percent}%"
+  shared: Shared
 state:
   uploading: Uploading
   waiting: Waiting for its turn
@@ -27,7 +28,9 @@ video:
   export: Export
   crop: Crop
   hint: Slides without a check mark are left out of what you export.
+  hint_read: Slides without a check mark are left out of the exports.
   hint_keys: Hold Shift to change several at once.
+  read_only: You can only look at this video. You can save its slides and files.
   slide: "Slide {number}, at {time}"
   pick: "Use slide {number}, at {time}"
 slide:
@@ -69,6 +72,9 @@ export:
   ready: "The {kind} file is ready."
   save: Save
   save_kind: "Save the {kind} file"
+  somebody: Somebody
+  by_other: "{name} is making a {kind} file: {step}"
+  stopped: "The {kind} file was not made."
 message:
   not_read: The videos cannot be read right now.
   not_video: That is not a video.
@@ -84,6 +90,8 @@ message:
   no_file: This file is not there any more. Export the slides again.
   file_not_saved: The file was not saved.
   busy: The slides can be changed again when the export is done.
+  running: Somebody else is exporting this video right now. You can see how far it is.
+  running_find: The slides of this video are being looked for right now.
   try_again: Try again
   undo: Undo
 shortcuts:

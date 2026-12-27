@@ -19,6 +19,7 @@ import time
 import unittest
 import urllib.request
 import zipfile
+from datetime import datetime , timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -120,16 +121,18 @@ class Export:
 		self.data , self.events , self.told , self.deleted = json.loads( json.dumps( data ) ) , [] , [] , []
 		self.existing , self.missing , self.broken = dict( existing or {} ) , set( missing ) , set( broken )
 		self.delay , self.cancel , self.failing , self.written = delay , cancel , False , {}
-		answers = {
-			"docs.get": lambda _: self.give( { "id": "v" , "data": self.data } ) ,
+		answers = self.verbs = {
+			"docs.get": lambda _: self.give( { "id": "v" , "revision": 1 , "data": self.data } ) ,
 			"docs.set": self.set ,
+			"docs.remove": self.remove ,
+			"docs.batch": self.batch ,
 			"files.list": self.list ,
 			"files.delete": self.delete ,
 			"run.progress": self.progress ,
 			"run.cancelled": lambda _: self.give( { "cancelled": cancel } ) ,
 		}
 		try:
-			self.answer , _ = lambdas.call(
+			self.answer , self.requests = lambdas.call(
 				LAMBDA , given , time=300 , answers=answers , files=files or {} , written=self.written ,
 			)
 		except AssertionError as error:
@@ -161,6 +164,21 @@ class Export:
 			where[ names[ -1 ] ] = value
 		self.events.append( ( "set" , given[ "fields" ] ) )
 		return self.give( None )
+
+	def remove( self , given ):
+		for path in given[ "fields" ]:
+			*names , last = [ name.replace( "~1" , "/" ).replace( "~0" , "~" ) for name in path[ 1: ].split( "/" ) ]
+			where = self.data
+			for name in names:
+				where = where.get( name , {} )
+			where.pop( last , None )
+		self.events.append( ( "remove" , given[ "fields" ] ) )
+		return self.give( None )
+
+	def batch( self , given ):
+		for change in given[ "changes" ]:
+			self.verbs[ change[ "verb" ] ]( change[ "input" ] )
+		return self.give( { "results": [ {} for _ in given[ "changes" ] ] } )
 
 	def delete( self , given ):
 		file = given[ "file" ]
@@ -207,8 +225,8 @@ def files():
 	return FILES
 
 
-def run( kind , size=None , data=None , **options ):
-	given = { "video": "v" , "kind": kind } | ( { "size": size } if size else {} )
+def run( kind , size=None , data=None , given=None , **options ):
+	given = { "video": "v" , "kind": kind } | ( { "size": size } if size else {} ) | ( given or {} )
 	return Export( given , lecture() if data is None else data , files=files() , **options )
 
 
@@ -641,6 +659,95 @@ class Files( Checks ):
 		# The time is the only thing in the PDF that differs.
 		time.sleep( 1.1 )
 		self.assertEqual( lambdas.call( LAMBDA , {} )[ 0 ] , answer )
+
+
+def stamp( seconds_ago=0 ):
+	return datetime.fromtimestamp( time.time() - seconds_ago , timezone.utc ).strftime( "%Y-%m-%dT%H:%M:%SZ" )
+
+
+def claim( run="r1" , seconds_ago=0 , text="loading" ):
+	"""What a page writes into the doc when it takes the place of an export."""
+	return { "id": run , "by": "Ada" , "at": stamp( seconds_ago ) , "beat": stamp( seconds_ago ) , "done": 0 , "text": text }
+
+
+class Claimed( Checks ):
+	"""Only one export of a kind runs for a video, and the doc says which."""
+
+	def test_a_run_that_has_the_place_writes_beats_and_gives_the_place_back_with_its_result( self ):
+		for kind in ( "pdf" , "pptx" ):
+			with self.subTest( kind=kind ):
+				export = run( kind , data=lecture( runs={ kind: claim( text="waiting" ) } ) , given={ "run": "r1" } )
+				self.assertEqual( export.answer[ "result" ][ "pages" ] , 37 )
+				beats = [ fields for event , fields in export.events if event == "set" and f"/runs/{kind}/beat" in fields ]
+				self.assertGreaterEqual( len( beats ) , 1 )
+				self.assertEqual( set( beats[ 0 ] ) , { f"/runs/{kind}/{name}" for name in ( "beat" , "done" , "text" ) } )
+				# The file, and the place given back, are one request.
+				self.assertEqual( [ one[ 0 ] for one in export.events[ -2: ] ] , [ "set" , "remove" ] )
+				self.assertEqual( export.events[ -1 ] , ( "remove" , [ f"/runs/{kind}" ] ) )
+				self.assertEqual( [ [ change[ "verb" ] for change in one[ "input" ][ "changes" ] ] for one in export.requests if one[ "verb" ] == "docs.batch" ] , [ [ "docs.set" , "docs.remove" ] ] )
+				self.assertNotIn( kind , export.data[ "runs" ] )
+				self.assertEqual( export.data[ "exports" ][ kind ][ "pages" ] , 37 )
+
+	def test_a_run_whose_place_is_somebody_elses_does_nothing( self ):
+		for runs in ( { "pdf": claim( "other" ) } , {} , { "pdf": "no" } , { "pptx": claim() } ):
+			with self.subTest( runs=runs ):
+				export = run( "pdf" , data=lecture( runs=runs ) , given={ "run": "r1" } )
+				self.assertEqual( export.answer[ "error" ][ "code" ] , "not_claimed" )
+				self.assertEqual( ( export.written , export.events ) , ( {} , [] ) )
+
+	def test_a_run_without_a_place_stops_for_a_run_that_is_alive_and_goes_on_for_one_that_is_not( self ):
+		export = run( "pdf" , data=lecture( runs={ "pdf": claim( "other" ) } ) )
+		self.assertEqual( export.answer[ "error" ][ "code" ] , "running" )
+		self.assertEqual( ( export.written , export.events ) , ( {} , [] ) )
+		# The other kind does not matter, and neither does one that has not written for a minute.
+		for runs in ( { "pptx": claim( "other" ) } , { "pdf": claim( "other" , 151 ) } , { "pdf": { "id": "x" , "beat": "never" } } ):
+			with self.subTest( runs=runs ):
+				export = run( "pdf" , data=lecture( runs=runs ) )
+				self.assertEqual( export.answer[ "result" ][ "pages" ] , 37 )
+				self.assertEqual( [ one[ 0 ] for one in export.events ] , [ "set" ] )
+		# Somebody who waits for their turn has more time.
+		self.assertEqual( run( "pdf" , data=lecture( runs={ "pdf": claim( "other" , 120 , "waiting" ) } ) ).answer[ "error" ][ "code" ] , "running" )
+		self.assertEqual( run( "pdf" , data=lecture( runs={ "pdf": claim( "other" , 400 , "waiting" ) } ) ).answer[ "result" ][ "pages" ] , 37 )
+
+	def test_a_run_that_fails_gives_the_place_back_and_keeps_what_there_was( self ):
+		old = { "file": "old" , "pages": 2 , "size": "picture" , "made_at": "2026-01-01T00:00:00Z" }
+		data = lecture( exports={ "pdf": old } , runs={ "pdf": claim() } , slides=[] )
+		export = run( "pdf" , data=data , given={ "run": "r1" } , existing={ "old": PDF } )
+		self.assertEqual( export.answer[ "error" ][ "code" ] , "no_slides" )
+		self.assertEqual( export.events[ -1 ] , ( "remove" , [ "/runs/pdf" ] ) )
+		self.assertEqual( export.data[ "exports" ][ "pdf" ] , old )
+		self.assertNotIn( "pdf" , export.data[ "runs" ] )
+
+	def test_a_run_that_is_cancelled_gives_the_place_back_and_saves_nothing_else( self ):
+		export = run( "pdf" , data=lecture( runs={ "pdf": claim() } ) , given={ "run": "r1" } , cancel=True )
+		self.assertEqual( export.answer , { "result": { "pages": 0 } } )
+		self.assertEqual( export.written , {} )
+		self.assertEqual( export.events[ -1 ] , ( "remove" , [ "/runs/pdf" ] ) )
+		self.assertNotIn( "exports" , export.data )
+
+	def test_a_run_that_lost_its_place_does_not_write_its_file_into_the_doc( self ):
+		# Somebody took the place in the doc while this one was slow.
+		taken = Export.set
+
+		def set_and_lose( self , given ):
+			answer = taken( self , given )
+			if "/runs/pdf/beat" in given[ "fields" ]:
+				self.data[ "runs" ][ "pdf" ] = claim( "newer" )
+			return answer
+
+		Export.set = set_and_lose
+		try:
+			export = run( "pdf" , data=lecture( runs={ "pdf": claim() } ) , given={ "run": "r1" } )
+		finally:
+			Export.set = taken
+		self.assertEqual( export.answer[ "error" ][ "code" ] , "not_claimed" )
+		self.assertEqual( export.data[ "runs" ][ "pdf" ][ "id" ] , "newer" )
+		self.assertNotIn( "exports" , export.data )
+		# Its file is not left behind.
+		self.assertEqual( export.deleted , list( export.written ) )
+
+	def test_a_bad_run_is_refused( self ):
+		self.assertEqual( run( "pdf" , given={ "run": 5 } ).answer[ "error" ][ "code" ] , "bad_run" )
 
 
 class Schemas( Checks ):

@@ -42,7 +42,7 @@ export function showPart( part , slide , crop ) {
 	Object.assign( picture.style , {
 		width: `${100 / box.width}%` , height: `${100 / box.height}%`,
 		left: `${-100 * box.left / box.width}%` , top: `${-100 * box.top / box.height}%`,
-	} );
+	});
 }
 
 // cut gives that part of a picture as a new one.
@@ -55,7 +55,7 @@ export async function cut( blob , crop ) {
 	picture.close();
 	return new Promise( ( resolve , reject ) => {
 		canvas.toBlob( ( made ) => { if ( made ) resolve( made ); else reject( new Error( "The picture was not cut." ) ); } , "image/jpeg" , 0.95 );
-	} );
+	});
 }
 
 // stageOf makes the place where a crop is drawn, moved and typed. onCrop gets each new one once
@@ -64,6 +64,8 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 	let now = { ...WHOLE };
 	let timer = 0;
 	let isDisabled = false;
+	// Whether a field has been typed in since it was entered, and not left yet.
+	let isTyping = false;
 	// The pointer that draws: what it does, where it began, and how the box was then.
 	let drag = null;
 
@@ -155,7 +157,7 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 		box.focus( { preventScroll: true } );
 		stage.setPointerCapture( event.pointerId );
 		drag = { ...workAt( event ) , id: event.pointerId , from: pointOf( event ) , at: [ event.clientX , event.clientY ] , box: now , hasMoved: false };
-	} );
+	});
 	stage.addEventListener( "pointermove" , ( event ) => {
 		if ( isDisabled ) return;
 		if ( !drag ) {
@@ -169,7 +171,7 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 		if ( drag.kind === "move" ) moveTo( drag.box , point.x - drag.from.x , point.y - drag.from.y );
 		else if ( drag.kind === "pull" ) pull( drag , point );
 		else between( drag.from , point );
-	} );
+	});
 	const end = ( { pointerId } , isDone ) => {
 		if ( pointerId !== drag?.id ) return;
 		const { hasMoved , box: before } = drag;
@@ -196,7 +198,7 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 			done();
 			onKeys( Object.fromEntries( NAMES.map( ( name ) => [ name , percent( now[ name ] ) ] ) ) );
 		} , QUIET );
-	} );
+	});
 
 	for ( const name of NAMES ) {
 		// Every key counts from how the box was before, so a wrong one shrinks nothing for good.
@@ -206,20 +208,21 @@ export function stageOf( { stage , box , fields , onCrop , onKeys } ) {
 			if ( Number.isFinite( value ) ) put( { ...before , [ name ]: value } );
 		};
 		fields[ name ].addEventListener( "focus" , () => { before = now; } );
-		fields[ name ].addEventListener( "input" , read );
+		fields[ name ].addEventListener( "input" , () => { isTyping = true; read(); } );
 		// What does not fit was cut to size, and the field shows that once it is left.
 		fields[ name ].addEventListener( "change" , () => {
+			isTyping = false;
 			read();
 			before = now;
 			fields[ name ].value = percent( now[ name ] );
 			done();
-		} );
+		});
 	}
 
 	return {
-		// show takes what is saved, but not while the person changes it.
+		// show takes what is saved, but not while the person changes it with a pointer, the keys or a field.
 		show( crop ) {
-			if ( drag || timer ) return;
+			if ( drag || timer || isTyping ) return;
 			now = { ...crop ?? WHOLE };
 			draw();
 		},

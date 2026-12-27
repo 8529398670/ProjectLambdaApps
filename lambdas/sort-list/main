@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sorts the cards of one list, by title or with the finished ones last."""
+"""Sorts the cards of one list of one board, by title or with the finished ones last."""
 
 import json
 import sys
@@ -10,6 +10,8 @@ STEP = 1024
 # The most changes in one batch.
 BATCH = 500
 TRIES = 3
+# The board of the cards that were made when there was only one.
+FIRST = "main"
 
 
 class Failure( Exception ):
@@ -41,15 +43,21 @@ def send( context , verb , given ):
 	return envelope[ "result" ]
 
 
-def read_cards( context , wanted ):
-	"""Gives the cards of a list in their present order."""
+def board_of( card ):
+	"""Gives the board of a card. A card without one is on the first board, because any page or lambda can write a card."""
+	board = card[ "data" ].get( "board" )
+	return board if isinstance( board , str ) and board else FIRST
+
+
+def read_cards( context , wanted , board ):
+	"""Gives the cards of a list of a board in their present order."""
 	cards , cursor = [] , ""
 	while True:
 		given = { "collection": "cards" , "limit": 500 }
 		if cursor:
 			given[ "cursor" ] = cursor
 		part = send( context , "docs.list" , given )
-		cards += [ card for card in part[ "items" ] if card[ "data" ].get( "list" ) == wanted ]
+		cards += [ card for card in part[ "items" ] if card[ "data" ].get( "list" ) == wanted and board_of( card ) == board ]
 		cursor = part[ "next" ]
 		if not cursor:
 			# The page has the same rule for two cards with one number.
@@ -68,9 +76,9 @@ def key_of( by ):
 	return lambda card: bool( card[ "data" ].get( "done" ) )
 
 
-def sort( context , wanted , by ):
+def sort( context , wanted , by , board ):
 	"""Sorts the list and gives the number of cards with a new place."""
-	cards = read_cards( context , wanted )
+	cards = read_cards( context , wanted , board )
 	ordered = sorted( cards , key=key_of( by ) )
 	if ordered == cards:
 		return 0
@@ -91,13 +99,16 @@ def sort( context , wanted , by ):
 
 def run( given , context ):
 	wanted , by = given.get( "list" ) , given.get( "by" )
+	board = given.get( "board" , FIRST )
 	if not isinstance( wanted , str ) or not wanted:
 		raise Failure( "bad_input" , "list must be the ID of a list." , 400 , { "field": "list" } )
 	if by not in ( "title" , "done" ):
 		raise Failure( "bad_input" , "by must be title or done." , 400 , { "field": "by" } )
+	if not isinstance( board , str ) or not board:
+		raise Failure( "bad_input" , "board must be the ID of a board." , 400 , { "field": "board" } )
 	for _ in range( TRIES ):
 		try:
-			return { "moved": sort( context , wanted , by ) }
+			return { "moved": sort( context , wanted , by , board ) }
 		except Failure as failure:
 			# Someone changed a card after it was read here.
 			if failure.error[ "code" ] != "changed":

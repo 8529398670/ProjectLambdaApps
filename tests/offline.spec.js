@@ -23,7 +23,7 @@ test( "the board opens without the host and takes a card" , async ( { owner , ho
 	const again = await appFrameOf( owner );
 	await expect( titles( again ) ).toHaveText( [ "Milk" , "Bread" ] );
 	await expect( again.getByRole( "button" , { name: "Done: Milk" } ) ).toHaveAttribute( "aria-pressed" , "true" );
-} );
+});
 
 test( "slides open without the host and take a title" , async ( { owner , host } ) => {
 	const { frame , id } = await openDeck( owner , 3 );
@@ -38,4 +38,4 @@ test( "slides open without the host and take a title" , async ( { owner , host }
 	await isSent( owner );
 	await owner.goto( "/slides" );
 	expect( ( await dataOf( await appFrameOf( owner ) , id ) ).title ).toBe( "Renamed" );
-} );
+});

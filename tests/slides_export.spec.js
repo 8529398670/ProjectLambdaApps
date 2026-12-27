@@ -30,7 +30,7 @@ test( "slides are left out and taken back, one by one and several at once" , asy
 	expect( await used( again ) ).toBe( "xxxx-x" );
 	await undo( owner );
 	await expect.poll( async () => ( await dataOf( again , id ) ).left_out.length ).toBe( 2 );
-} );
+});
 
 test( "undo takes back what was picked without loading the page again" , async ( { owner } ) => {
 	const { frame } = await openDeck( owner );
@@ -45,7 +45,7 @@ test( "undo takes back what was picked without loading the page again" , async (
 	await owner.keyboard.press( "ControlOrMeta+Shift+z" );
 	await expect.poll( () => used( frame ) ).toBe( "-xxxxx" );
 	expect( await frame.evaluate( () => window.isSame ) ).toBe( true );
-} );
+});
 
 test( "a pick that was not saved says so and goes back" , async ( { owner } ) => {
 	const { frame } = await openDeck( owner );
@@ -56,7 +56,7 @@ test( "a pick that was not saved says so and goes back" , async ( { owner } ) =>
 	await mendCalls( owner );
 	await picks( frame ).nth( 1 ).click();
 	await expect( state( frame ) ).toHaveText( "Slides: 5 of 6" );
-} );
+});
 
 const cropOf = async ( frame , id ) => ( await dataOf( frame , id ) ).crop ?? null;
 
@@ -107,7 +107,7 @@ test( "a crop is drawn, moved, resized, typed in and taken back" , async ( { own
 	await near( 0 , 0 , 0.5 , 1 );
 	await expect( frame.locator( "#crop-width" ) ).toHaveValue( "50" );
 	await expect( frame.locator( "#crop-whole" ) ).toBeVisible();
-} );
+});
 
 test( "the page and a saved picture show only the crop" , async ( { owner } ) => {
 	const { frame } = await openDeck( owner , 3 , { crop: { left: 0.5 , top: 0 , width: 0.5 , height: 1 } } );
@@ -126,12 +126,12 @@ test( "the page and a saved picture show only the crop" , async ( { owner } ) =>
 	} , contents.toString( "base64" ) );
 	expect( [ width , height ] ).toEqual( [ 320 , 360 ] );
 	expect( blue ).toBeGreaterThan( red + 100 );
-} );
+});
 
 test( "40 slides, 3 left out and a crop become files of 37 pages" , async ( { owner } ) => {
 	test.slow();
 	await exportBoth( owner );
-} );
+});
 
 test( "nothing changes during an export, and it is found again after a reload" , async ( { owner , browserName } ) => {
 	const { frame , id } = await openDeck( owner , 30 );
@@ -146,7 +146,7 @@ test( "nothing changes during an export, and it is found again after a reload" ,
 	await expect( again.locator( "#video-files li" ) ).toHaveCount( 1 , FOUND );
 	await expect( picks( again ).first() ).toBeEnabled();
 	await expect( again.locator( "#export-state" ) ).toBeHidden();
-} );
+});
 
 test( "an export is cancelled, and one with no slides does not start" , async ( { owner } ) => {
 	const { frame , id } = await openDeck( owner , 30 );
@@ -159,7 +159,7 @@ test( "an export is cancelled, and one with no slides does not start" , async ( 
 	await picks( frame ).last().click( { modifiers: [ "Shift" ] } );
 	await frame.locator( "#video-export" ).click();
 	await expect( message( frame ) ).toContainText( "Every slide is left out" );
-} );
+});
 
 test( "everything works with the keyboard alone" , async ( { owner , browserName } ) => {
 	test.skip( browserName === "webkit" , "Tab leaves out buttons there, unless a setting of Safari says otherwise" );
@@ -207,4 +207,4 @@ test( "everything works with the keyboard alone" , async ( { owner , browserName
 	await undo( owner );
 	await undo( owner );
 	await expect.poll( () => cropOf( frame , id ) ).not.toEqual( { left: 0.01 , top: 0 , width: 0.98 , height: 0.99 } );
-} );
+});

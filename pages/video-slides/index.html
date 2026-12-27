@@ -29,7 +29,14 @@
 			<main id="video" hidden>
 				<button id="video-back" class="btn back" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="video.back"></span></button>
 				<div id="video-there">
-					<h1 id="video-title" tabindex="-1"></h1>
+					<div id="video-head">
+						<h1 id="video-title" tabindex="-1"></h1>
+						<div id="video-people">
+							<host-here id="video-here" collection="videos"></host-here>
+							<host-share id="video-share" collection="videos"></host-share>
+						</div>
+					</div>
+					<p id="video-read-only" class="alert alert-secondary" role="status" data-i18n="video.read_only" hidden></p>
 					<div id="video-state" role="status">
 						<p id="video-state-text"></p>
 						<progress id="video-progress" max="100" hidden></progress>
@@ -48,7 +55,7 @@
 					</div>
 					<p id="export-failed" class="alert alert-danger" role="alert" hidden></p>
 					<ul id="video-files" class="card" hidden></ul>
-					<p id="video-hint" hidden><span data-i18n="video.hint"></span> <span class="with-keys" data-i18n="video.hint_keys"></span></p>
+					<p id="video-hint" hidden><span id="video-hint-text"></span> <span class="with-keys" id="video-hint-keys" data-i18n="video.hint_keys"></span></p>
 					<div id="video-slides"></div>
 					<button id="video-delete" class="btn btn-outline-danger" type="button" data-i18n="video.delete"></button>
 				</div>
@@ -132,6 +139,7 @@
 		<template id="row">
 			<button class="row-button" type="button">
 				<span class="row-title"></span>
+				<span class="row-shared" hidden><i class="bi bi-people" aria-hidden="true"></i><span class="visually-hidden" data-i18n="list.shared"></span></span>
 				<span class="row-state"></span>
 			</button>
 		</template>

@@ -23,4 +23,4 @@ test( "the board adds, sorts and searches" , async ( { owner } ) => {
 	// The host does the search.
 	expect( calls.some( ( { verb } ) => verb === "docs.query" ) ).toBe( true );
 	expect( calls.some( ( { verb } ) => verb === "docs.changes" ) ).toBe( false );
-} );
+});

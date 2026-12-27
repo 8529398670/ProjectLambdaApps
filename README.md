@@ -4,8 +4,8 @@ Apps for [ProjectLambda](https://github.com/8529398670/ProjectLambda), a self-ho
 
 | App | Pages and lambdas |
 | --- | --- |
-| [Todo](setup/todo.yaml): one board with three lists | `pages/todo-board`, `lambdas/sort-list` |
-| [Slides](setup/slides.yaml): a picture of every slide in the video of a lecture, and a PDF or a PowerPoint file of those that are wanted | `pages/video-slides`, `lambdas/find-slides`, `lambdas/export-slides` |
+| [Todo](setup/todo.yaml): boards with three lists, to share with other people | `pages/todo-board`, `lambdas/sort-list` |
+| [Slides](setup/slides.yaml): a picture of every slide in the video of a lecture, and a PDF or a PowerPoint file of those that are wanted. A video can be shared with people, who pick, crop and export it together; only one export of a kind runs at a time | `pages/video-slides`, `lambdas/find-slides`, `lambdas/export-slides` |
 
 ## Adding it to a host
 

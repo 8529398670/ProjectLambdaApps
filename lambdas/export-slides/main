@@ -18,6 +18,7 @@ from PIL import Image
 
 import pictures
 from host import Failure , Host
+from runs import Claim
 from pdf_file import Pdf
 from pptx_file import Pptx
 
@@ -47,16 +48,17 @@ class Cancelled( Exception ):
 
 
 class Run:
-	"""What the page sees of this."""
+	"""What the page sees of this, and with `claim` also whoever shares the video."""
 
-	def __init__( self , host ):
-		self.host , self.told = host , 0.0
+	def __init__( self , host , claim ):
+		self.host , self.claim , self.told = host , claim , 0.0
 
 	def tell( self , done , text ):
 		now = time.monotonic()
 		if now - self.told < 1:
 			return
 		self.told = now
+		self.claim.tell( done , text )
 		self.host.send( "run.progress" , { "done": round( done , 3 ) , "text": text } )
 		if self.host.send( "run.cancelled" , {} )[ "cancelled" ]:
 			raise Cancelled
@@ -175,6 +177,21 @@ def export( host , given , folder ):
 	data = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
 	if not isinstance( data , dict ):
 		data = {}
+	run = given.get( "run" )
+	if run is not None and not isinstance( run , str ):
+		raise Failure( 400 , "bad_run" , "The run has to be named by a text." )
+	# Only one export of a kind runs for a video. A page that names its run has the place already.
+	claim = Claim( host , doc , kind , run )
+	claim.start( data )
+	try:
+		return make( host , claim , given | { "kind": kind , "size": size } , data , folder )
+	except BaseException:
+		claim.release()
+		raise
+
+
+def make( host , claim , given , data , folder ):
+	doc , kind , size = given[ "video" ] , given[ "kind" ] , given[ "size" ]
 	entries = entries_of( data )
 	named = { entry[ "file" ] for entry in entries.values() if isinstance( entry.get( "file" ) , str ) }
 	clean_up( host , doc , kind , named )
@@ -182,7 +199,7 @@ def export( host , given , folder ):
 	if not chosen:
 		raise Failure( 400 , "no_slides" , "There are no slides to export." )
 
-	run , title = Run( host ) , title_of( data )
+	run , title = Run( host , claim ) , title_of( data )
 	path = build( run , host , folder , chosen , ( kind , size , title , pictures.read_crop( data.get( "crop" ) ) ) )
 	run.tell( WRITING , "writing" )
 	about = { "collection": "videos" , "doc": doc , "name": name_of( title , kind ) , "type": KINDS[ kind ][ 0 ] }
@@ -195,7 +212,7 @@ def export( host , given , folder ):
 	field = f"/exports/{kind}" if isinstance( data.get( "exports" ) , dict ) or "exports" not in data else "exports"
 	value = entry if field != "exports" else entries | { kind: entry }
 	try:
-		host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": { field: value } } )
+		claim.finish( [ { "verb": "docs.set" , "input": { "collection": "videos" , "id": doc , "fields": { field: value } } } ] )
 	except Failure:
 		drop( host , file )
 		raise

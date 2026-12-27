@@ -6,7 +6,9 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from datetime import datetime , timezone
 from pathlib import Path
 
 import lambdas
@@ -41,21 +43,24 @@ def lecture( *options ):
 class Run:
 	"""One run of the lambda, and everything it saved."""
 
-	def __init__( self , contents , job=None , stop_after=None ):
+	def __init__( self , contents , job=None , stop_after=None , runs=None , given=None , cancel=False ):
 		self.notes , self.told , self.deleted , self.fields = [] , [] , [] , None
-		self.stop_after = stop_after
+		self.stop_after , self.events = stop_after , []
+		self.data = { "title": "A lecture" , "file": "video" } | ( { "runs": runs } if runs is not None else {} )
 		answers = {
-			"docs.get": lambda _: self.give( lambdas.doc( "v" , { "title": "A lecture" , "file": "video" } ) ) ,
-			"docs.set": lambda given: self.give( setattr( self , "fields" , given[ "fields" ] ) ) ,
+			"docs.get": lambda _: self.give( lambdas.doc( "v" , self.data ) ) ,
+			"docs.set": self.set ,
+			"docs.remove": self.remove ,
+			"docs.batch": self.batch ,
 			"files.list": lambda _: self.give( { "items": [ { "id": "video" } , { "id": "old" } ] } ) ,
 			"files.delete": lambda given: self.give( self.deleted.append( given[ "file" ] ) ) ,
 			"run.progress": lambda given: self.give( self.told.append( given ) ) ,
-			"run.cancelled": lambda _: self.give( { "cancelled": False } ) ,
+			"run.cancelled": lambda _: self.give( { "cancelled": cancel } ) ,
 			"run.save": self.save ,
 		}
 		try:
 			self.answer , _ = lambdas.call(
-				LAMBDA , { "video": "v" } , job=job or { "id": "j" , "try": 1 , "note": None } , time=600 ,
+				LAMBDA , { "video": "v" } | ( given or {} ) , job=job or { "id": "j" , "try": 1 , "note": None } , time=600 ,
 				answers=answers , files={ "video": contents } , written=( written := {} ) ,
 			)
 		except AssertionError:
@@ -64,6 +69,34 @@ class Run:
 
 	def give( self , result ):
 		return 200 , { "result": result or {} }
+
+	def set( self , given ):
+		self.events.append( ( "set" , list( given[ "fields" ] ) ) )
+		if any( name.startswith( "/" ) for name in given[ "fields" ] ):
+			# A beat of the run, which is written at a path.
+			for path , value in given[ "fields" ].items():
+				*names , last = path[ 1: ].split( "/" )
+				where = self.data
+				for name in names:
+					where = where.setdefault( name , {} )
+				where[ last ] = value
+			return self.give( None )
+		return self.give( setattr( self , "fields" , given[ "fields" ] ) )
+
+	def remove( self , given ):
+		for path in given[ "fields" ]:
+			*names , last = path[ 1: ].split( "/" )
+			where = self.data
+			for name in names:
+				where = where.get( name , {} )
+			where.pop( last , None )
+		self.events.append( ( "remove" , given[ "fields" ] ) )
+		return self.give( None )
+
+	def batch( self , given ):
+		for change in given[ "changes" ]:
+			{ "docs.set": self.set , "docs.remove": self.remove }[ change[ "verb" ] ]( change[ "input" ] )
+		return self.give( { "results": [ {} for _ in given[ "changes" ] ] } )
 
 	def save( self , given ):
 		if self.stop_after is not None and len( self.notes ) >= self.stop_after:
@@ -137,6 +170,61 @@ class FindSlides( unittest.TestCase ):
 		for contents in ( b"" , b"Only a text." , self.contents[ :1000 ] ):
 			with self.subTest( length=len( contents ) ):
 				self.assertEqual( Run( contents ).answer[ "error" ][ "code" ] , "not_a_video" )
+
+
+def stamp( seconds_ago=0 ):
+	return datetime.fromtimestamp( time.time() - seconds_ago , timezone.utc ).strftime( "%Y-%m-%dT%H:%M:%SZ" )
+
+
+def claim( run="r1" , seconds_ago=0 , text="loading" ):
+	"""What a page writes into the doc when it takes the place of a search."""
+	return { "id": run , "by": "Ada" , "at": stamp( seconds_ago ) , "beat": stamp( seconds_ago ) , "done": 0 , "text": text }
+
+
+class Claimed( unittest.TestCase ):
+	"""Only one search runs for a video, and the doc says which."""
+
+	@classmethod
+	def setUpClass( cls ):
+		cls.contents , cls.starts = lecture( 120 , 4 , 360 )
+
+	def test_a_run_that_has_the_place_gives_it_back_with_its_result( self ):
+		run = Run( self.contents , runs={ "find": claim( text="waiting" ) } , given={ "run": "r1" } )
+		self.assertEqual( run.answer , { "result": { "slides": len( run.fields[ "slides" ] ) } } )
+		self.assertGreater( len( run.fields[ "slides" ] ) , 1 )
+		self.assertEqual( [ one[ 0 ] for one in run.events[ -2: ] ] , [ "set" , "remove" ] )
+		self.assertEqual( run.events[ -1 ] , ( "remove" , [ "/runs/find" ] ) )
+		self.assertNotIn( "find" , run.data[ "runs" ] )
+
+	def test_a_run_whose_place_is_somebody_elses_does_nothing( self ):
+		for runs in ( { "find": claim( "other" ) } , {} , { "pdf": claim() } ):
+			with self.subTest( runs=runs ):
+				run = Run( self.contents , runs=runs , given={ "run": "r1" } )
+				self.assertEqual( run.answer[ "error" ][ "code" ] , "not_claimed" )
+				self.assertEqual( ( run.events , run.fields , run.written , run.deleted ) , ( [] , None , {} , [] ) )
+
+	def test_a_run_without_a_place_stops_for_one_that_is_alive_and_goes_on_for_one_that_is_not( self ):
+		run = Run( self.contents , runs={ "find": claim( "other" ) } )
+		self.assertEqual( run.answer[ "error" ][ "code" ] , "running" )
+		self.assertEqual( ( run.events , run.fields , run.written ) , ( [] , None , {} ) )
+		# An export is another kind, and a run that has not written for a while is gone.
+		for runs in ( { "pdf": claim( "other" ) } , { "find": claim( "other" , 151 ) } , None ):
+			with self.subTest( runs=runs ):
+				self.assertNotIn( "error" , Run( self.contents , runs=runs ).answer )
+
+	def test_a_run_that_is_cancelled_gives_the_place_back_and_saves_nothing_else( self ):
+		run = Run( self.contents , runs={ "find": claim() } , given={ "run": "r1" } , cancel=True )
+		self.assertIsNone( run.fields )
+		self.assertEqual( run.events[ -1 ] , ( "remove" , [ "/runs/find" ] ) )
+		self.assertNotIn( "find" , run.data[ "runs" ] )
+
+	def test_a_run_that_fails_gives_the_place_back( self ):
+		run = Run( self.contents , runs={ "find": claim() } , given={ "run": "r1" } , stop_after=1 )
+		self.assertEqual( run.answer[ "error" ][ "code" ] , "host_failed" )
+		self.assertEqual( run.events[ -1 ] , ( "remove" , [ "/runs/find" ] ) )
+
+	def test_a_bad_run_is_refused( self ):
+		self.assertEqual( Run( self.contents , given={ "run": 5 } ).answer[ "error" ][ "code" ] , "bad_run" )
 
 
 class Framed( unittest.TestCase ):

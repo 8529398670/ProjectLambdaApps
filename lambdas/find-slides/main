@@ -19,6 +19,7 @@ import crop
 import slides
 import video
 from host import Failure , Host
+from runs import Claim
 
 # How much of a video is looked through at once, in seconds, and how many at the same time.
 PART = 120
@@ -36,10 +37,11 @@ class Cancelled( Exception ):
 
 
 class Run:
-	"""What the page sees of this, and what is there after a restart."""
+	"""What the page sees of this, and what is there after a restart. With `claim`, whoever shares the
+	video sees it too."""
 
-	def __init__( self , host , job ):
-		self.host , self.told = host , 0.0
+	def __init__( self , host , job , claim ):
+		self.host , self.claim , self.told = host , claim , 0.0
 		note = ( job or {} ).get( "note" ) or {}
 		# The changes in each part that is done, how often something moved, and the pictures.
 		self.parts = { int( number ): part for number , part in note.get( "parts" , {} ).items() }
@@ -54,6 +56,7 @@ class Run:
 		if now - self.told < 1:
 			return
 		self.told = now
+		self.claim.tell( done , text )
 		self.host.send( "run.progress" , { "done": round( done , 3 ) , "text": text } )
 		if self.host.send( "run.cancelled" , {} )[ "cancelled" ]:
 			raise Cancelled
@@ -158,12 +161,25 @@ def suggest( run , path ):
 	return crop.find( pictures , run.fine , run.count )[ 0 ]
 
 
-def find( host , job , doc , folder ):
+def find( host , job , doc , folder , run=None ):
 	about = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+	if run is not None and not isinstance( run , str ):
+		raise Failure( 400 , "bad_run" , "The run has to be named by a text." )
+	# Only one search runs for a video. A page that names its run has the place already.
+	claim = Claim( host , doc , "find" , run )
+	claim.start( about if isinstance( about , dict ) else {} )
+	try:
+		return search( host , job , doc , folder , about , claim )
+	except BaseException:
+		claim.release()
+		raise
+
+
+def search( host , job , doc , folder , about , claim ):
 	name = about.get( "file" )
 	if not isinstance( name , str ):
 		raise Failure( 400 , "no_video" , "This entry has no video." )
-	run = Run( host , job )
+	run = Run( host , job , claim )
 	# Pictures from a run that was given up belong to nothing.
 	known = { name , *( one[ "file" ] for one in run.found ) }
 	for file in host.send( "files.list" , { "collection": "videos" , "doc": doc } )[ "items" ]:
@@ -179,7 +195,7 @@ def find( host , job , doc , folder ):
 	planned = slides.plan( look( run , path , length ) , length )
 	take( run , path , planned , doc , folder )
 	fields = { "slides": run.found , "length": round( length , 1 ) , "crop_suggested": suggest( run , path ) }
-	host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": fields } )
+	claim.finish( [ { "verb": "docs.set" , "input": { "collection": "videos" , "id": doc , "fields": fields } } ] )
 	return { "slides": len( run.found ) }
 
 
@@ -201,7 +217,7 @@ def main():
 	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
 		try:
 			if "video" in given:
-				answer = { "result": find( Host( context ) , context.get( "job" ) , given[ "video" ] , folder ) }
+				answer = { "result": find( Host( context ) , context.get( "job" ) , given[ "video" ] , folder , given.get( "run" ) ) }
 			else:
 				answer = { "result": try_it( folder ) }
 		except Failure as failure:

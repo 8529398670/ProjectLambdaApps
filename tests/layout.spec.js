@@ -33,8 +33,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await frame.locator( "#panel-delete" ).click();
 			await frame.locator( ".host-message" ).waitFor();
 			await check( "deleted" );
-		} );
-	} );
+		});
+	});
 }
 
 // The states that only appear when something goes wrong or is very long, at the sizes that the
@@ -63,6 +63,6 @@ for ( const [ name , viewport ] of Object.entries( { phone: { width: 360 , heigh
 			await again.locator( "#panel-note-field .host-field-error" ).waitFor();
 			await check( "note-not-saved" );
 			await mendCalls( owner );
-		} );
-	} );
+		});
+	});
 }

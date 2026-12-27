@@ -26,7 +26,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await frame.locator( ".row-button" , { hasText: LONG } ).click();
 			await expect( frame.locator( "#video-choose" ) ).toBeVisible();
 			await check( "stopped" );
-		} );
+		});
 
 		test( "every screen of picking, cropping and exporting fits" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
@@ -35,7 +35,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				title: `A ${LONG}`,
 				crop: { left: 0.1 , top: 0.1 , width: 0.6 , height: 0.7 },
 				crop_suggested: { left: 0 , top: 0 , width: 0.8 , height: 1 },
-			} );
+			});
 			const id = await frame.evaluate( () => host.view.split( "/" )[ 2 ] );
 			await frame.evaluate( async ( [ id , left_out , made ] ) => {
 				const { id: file } = await host.files.put( "videos" , id , new Blob( [ "%PDF" ] ) , { name: "a.pdf" } );
@@ -62,6 +62,6 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await again.locator( "#video-crop" ).click();
 			await expect.poll( () => again.locator( "#crop-picture" ).evaluate( ( picture ) => picture.naturalWidth ) ).toBeGreaterThan( 0 );
 			await check( "crop" );
-		} );
-	} );
+		});
+	});
 }

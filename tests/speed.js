@@ -25,7 +25,7 @@ const cards = Array.from( { length: CARDS } , ( _ , at ) => ( {
 	note: `A few words about ${WORDS[ at * 11 % 15 ]}, which take a line or two in the panel of the card.`,
 	list: at % 3,
 	done: at % 5 === 0,
-} ) );
+}));
 
 // Each board says how to fill it, how to sign in, and where things are.
 
@@ -42,7 +42,7 @@ const here = {
 			const changes = cards.map( ( { list , ...card } , at ) => ( {
 				verb: "docs.create",
 				input: { collection: "cards" , data: { ...card , list: [ "todo" , "doing" , "done" ][ list ] , order: ( at + 1 ) * 1024 } },
-			} ) );
+			}));
 			for ( let at = 0; at < changes.length; at += 100 ) await host.docs.batch( changes.slice( at , at + 100 ) );
 		} , cards );
 		await browser.close();
@@ -92,7 +92,7 @@ const older = {
 				method: body ? "POST" : "GET",
 				headers: { "Authorization": `Bearer ${key}` , "Content-Type": "application/json" },
 				body: body && JSON.stringify( body ),
-			} );
+			});
 			if ( !answer.ok ) throw new Error( `${where}: ${answer.status} ${await answer.text()}` );
 			return answer.json();
 		};
@@ -173,7 +173,7 @@ async function move( page , frame , board ) {
 				do await new Promise( requestAnimationFrame ); while ( !isThere() );
 				resolve( performance.now() - start );
 			} , { capture: true , once: true } );
-		} );
+		});
 	} , { id: board.id , lists: board.lists } );
 	const start = { x: handle.x + Math.min( handle.width / 2 , 40 ) , y: handle.y + handle.height / 2 };
 	const end = { x: target.x + target.width / 2 , y: target.y + target.height * 0.7 };

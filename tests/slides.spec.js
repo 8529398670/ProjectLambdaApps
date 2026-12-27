@@ -34,7 +34,7 @@ test( "a video becomes its slides" , async ( { owner } ) => {
 	await message( frame ).getByRole( "button" , { name: "Undo" } ).click();
 	await frame.locator( ".row-button" ).click();
 	await expect( cards( frame ) ).toHaveCount( starts.length );
-} );
+});
 
 test( "the page is closed while the job runs" , async ( { owner } ) => {
 	const { file , starts } = lecture();
@@ -45,7 +45,7 @@ test( "the page is closed while the job runs" , async ( { owner } ) => {
 	await owner.goto( "/slides" );
 	const again = await appFrameOf( owner );
 	await expect( again.locator( ".row-state" ) ).toHaveText( `Slides: ${starts.length}` , FOUND );
-} );
+});
 
 test( "a file that is not a video" , async ( { owner } , info ) => {
 	const frame = await openSlides( owner );
@@ -59,7 +59,7 @@ test( "a file that is not a video" , async ( { owner } , info ) => {
 	// It says so after a reload too.
 	await owner.reload();
 	await expect( ( await appFrameOf( owner ) ).locator( "#video-failed" ) ).toHaveText( "This file is not a video that can be read." , FOUND );
-} );
+});
 
 test( "an upload that stops goes on with the same file" , async ( { owner } ) => {
 	const { file , starts } = lecture();
@@ -76,15 +76,18 @@ test( "an upload that stops goes on with the same file" , async ( { owner } ) =>
 	await frame.locator( "#video-choose" ).click();
 	await frame.locator( "#choose" ).setInputFiles( file );
 	await expect( cards( frame ) ).toHaveCount( starts.length , FOUND );
-} );
+});
 
 test( "the host stops in the middle" , async ( { owner , host } ) => {
 	const frame = await stopInTheMiddle( owner , host );
-	// Nobody else has the key of the video, so it has to be started again.
-	await expect( frame.locator( "#video-failed" ) ).toBeVisible( FOUND );
-	await frame.locator( "#video-find" ).click();
+	// Nobody else has the key of the video, so it has to be started again. Where the owner lets the
+	// host open everything, the job goes on by itself.
+	if ( process.env.TEST_LEVEL !== "convenient" ) {
+		await expect( frame.locator( "#video-failed" ) ).toBeVisible( FOUND );
+		await frame.locator( "#video-find" ).click();
+	}
 	await expectSlides( frame , lecture( LONGER ) );
-} );
+});
 
 // A video that was only made as a doc, so that these tests need no lecture.
 async function openVideo( owner ) {
@@ -113,4 +116,4 @@ test( "a video that was not deleted says so, is there again, and can be tried ag
 	await owner.keyboard.press( "ControlOrMeta+z" );
 	await expect( frame.locator( ".row-button" ) ).toHaveCount( 1 );
 	expect( new URL( owner.url() ).pathname ).toBe( "/slides" );
-} );
+});

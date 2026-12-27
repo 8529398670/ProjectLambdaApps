@@ -308,3 +308,35 @@ progress {
 		display: none;
 	}
 }
+
+/* Who has the video, and who is looking at it now. */
+#video-head {
+	align-self: stretch;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+}
+
+#video-head h1 {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+
+#video-people {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+#video-read-only {
+	align-self: stretch;
+	color: inherit;
+}
+
+.row-shared {
+	margin-inline-end: auto;
+	color: var(--host-muted);
+}

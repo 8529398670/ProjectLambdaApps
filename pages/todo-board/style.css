@@ -9,14 +9,50 @@ body {
 	overflow: hidden;
 }
 
-/* Search */
+/* The board, the search, and who has the board */
 
-#search {
+#top {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.5rem;
 	padding: 0.75rem 1rem 0;
+}
+
+#board-menu {
+	max-width: 100%;
+}
+
+#board-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	max-width: 100%;
+	text-align: left;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+#board-name {
+	min-width: 0;
+	font-weight: 600;
+}
+
+#board-list [aria-current="true"] {
+	font-weight: 600;
+}
+
+#board-list .bi-check2 {
+	margin-inline-start: auto;
+}
+
+#search {
+	flex: 1 1 12rem;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
 	color: var(--host-muted);
 }
 
@@ -29,6 +65,59 @@ body {
 #search-found {
 	flex: none;
 	font-size: 0.875rem;
+}
+
+#people {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-inline-start: auto;
+}
+
+#people .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+
+#people .btn[hidden] {
+	display: none;
+}
+
+#read-only {
+	margin: 0.5rem 1rem 0;
+	padding: 0.5rem 0.75rem;
+}
+
+#board-missing {
+	padding: 1rem;
+}
+
+/* A board that can only be looked at has nothing to add, sort or move. */
+.is-read-only .list-add,
+.is-read-only .list-sort {
+	display: none;
+}
+
+.panel-who {
+	margin: 1rem 0;
+	color: var(--host-muted);
+	font-size: 0.875rem;
+}
+
+.panel-who span {
+	display: block;
+}
+
+.dialog-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 1rem;
 }
 
 /* Lists */
@@ -209,8 +298,12 @@ body {
 
 /* A phone shows one list at a time, with the edge of the next. */
 @media (max-width: 48rem) {
-	#search {
+	#top {
 		padding: 0.5rem 0.75rem 0;
+	}
+
+	#read-only {
+		margin-inline: 0.75rem;
 	}
 
 	#lists {
@@ -234,7 +327,8 @@ body {
 /* What a finger presses is 44 pixels in each direction. */
 @media (pointer: coarse) {
 	.list-sort > button,
-	#search-empty {
+	#search-empty,
+	#board-button {
 		min-width: 44px;
 	}
 }

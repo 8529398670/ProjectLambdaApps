@@ -10,8 +10,10 @@ from threading import Thread
 MAIN = Path( __file__ ).resolve().parent.parent / "lambdas/sort-list/main"
 
 
-def card( name , title , order , done=False , wanted="todo" ):
+def card( name , title , order , done=False , wanted="todo" , board=None ):
 	data = { "title": title , "list": wanted , "order": order , "done": done }
+	if board is not None:
+		data[ "board" ] = board
 	return { "id": name , "revision": 7 , "data": data }
 
 
@@ -147,12 +149,34 @@ class SortList( unittest.TestCase ):
 		self.assertEqual( answer , { "error": error | { "status": 413 } } )
 		self.assertEqual( len( host.batches() ) , 1 )
 
+	def test_only_the_cards_of_the_board( self ):
+		cards = [
+			card( "a" , "pears" , 1 ) ,
+			card( "b" , "Apples" , 2 , board="main" ) ,
+			card( "c" , "milk" , 3 ) ,
+			card( "d" , "zzz" , 1 , board="other" ) ,
+			card( "e" , "aaa" , 2 , board="other" ) ,
+			card( "f" , "mmm" , 3 , board="third" ) ,
+		]
+		# Cards that were made when there was one board, and those that name it, are on the first.
+		host , answer = self.call( { "list": "todo" , "by": "title" } , cards )
+		self.assertEqual( ( answer , host.order() ) , ( { "result": { "moved": 3 } } , [ "d" , "e" , "f" , "b" , "c" , "a" ] ) )
+		self.assertEqual( [ one[ "data" ][ "order" ] for one in cards[ 3: ] ] , [ 1 , 2 , 3 ] )
+		host , answer = self.call( { "list": "todo" , "by": "title" , "board": "other" } , cards )
+		self.assertEqual( answer , { "result": { "moved": 2 } } )
+		self.assertEqual( [ one[ "id" ] for one in sorted( cards[ 3:5 ] , key=lambda one: one[ "data" ][ "order" ] ) ] , [ "e" , "d" ] )
+		self.assertEqual( [ one[ "data" ][ "order" ] for one in cards[ :3 ] ] , [ 3072 , 1024 , 2048 ] )
+		host , answer = self.call( { "list": "todo" , "by": "title" , "board": "empty" } , cards )
+		self.assertEqual( ( answer , host.batches() ) , ( { "result": { "moved": 0 } } , [] ) )
+
 	def test_bad_input( self ):
 		for given , field in [
 			( {} , "list" ) ,
 			( { "list": 3 , "by": "title" } , "list" ) ,
 			( { "list": "todo" } , "by" ) ,
 			( { "list": "todo" , "by": [ "title" ] } , "by" ) ,
+			( { "list": "todo" , "by": "title" , "board": 3 } , "board" ) ,
+			( { "list": "todo" , "by": "title" , "board": "" } , "board" ) ,
 		]:
 			host , answer = self.call( given )
 			self.assertEqual( answer[ "error" ][ "code" ] , "bad_input" )

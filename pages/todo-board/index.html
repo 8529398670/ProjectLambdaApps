@@ -12,15 +12,32 @@
 		<script type="module" src="app.js"></script>
 	</head>
 	<body>
-		<form id="search" role="search">
-			<i class="bi bi-search" aria-hidden="true"></i>
-			<input id="search-field" class="form-control" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
-			<output id="search-found" for="search-field"></output>
-			<button id="search-empty" class="btn" type="button" hidden><i class="bi bi-x-lg" aria-hidden="true"></i></button>
-		</form>
+		<div id="top">
+			<host-menu id="board-menu">
+				<button id="board-button" class="btn btn-outline-secondary" type="button"><i class="bi bi-kanban" aria-hidden="true"></i><span id="board-name"></span><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+				<div id="board-list"></div>
+			</host-menu>
+			<form id="search" role="search">
+				<i class="bi bi-search" aria-hidden="true"></i>
+				<input id="search-field" class="form-control" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+				<output id="search-found" for="search-field"></output>
+				<button id="search-empty" class="btn" type="button" hidden><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+			</form>
+			<div id="people">
+				<host-here id="here"></host-here>
+				<button id="people-button" class="btn btn-outline-secondary" type="button" hidden><i class="bi bi-people" aria-hidden="true"></i><span data-i18n="share.people"></span></button>
+				<button id="link-button" class="btn btn-outline-secondary" type="button" hidden><i class="bi bi-link-45deg" aria-hidden="true"></i><span data-i18n="share.link"></span></button>
+				<button id="share-button" class="btn btn-outline-secondary" type="button" hidden><i class="bi bi-person-plus" aria-hidden="true"></i><span id="share-text"></span></button>
+			</div>
+		</div>
+		<p id="read-only" class="alert alert-secondary" role="status" hidden></p>
 
 		<host-state id="board" state="loading">
 			<main id="lists"></main>
+			<div data-state="empty" id="board-missing">
+				<p data-i18n="board.missing"></p>
+				<button id="board-first" class="btn btn-primary" type="button" data-i18n="board.show_first"></button>
+			</div>
 		</host-state>
 		<host-message id="message"></host-message>
 
@@ -54,6 +71,19 @@
 			</div>
 		</template>
 
+		<host-dialog id="link-dialog">
+			<h2 data-i18n="link.heading"></h2>
+			<p data-i18n="link.text"></p>
+			<host-field>
+				<label data-i18n="link.address"></label>
+				<input id="link-address" class="form-control" type="text" readonly spellcheck="false">
+			</host-field>
+			<div class="dialog-buttons">
+				<button id="link-copy" class="btn btn-primary" type="button" data-i18n="link.copy"></button>
+				<button class="btn btn-outline-secondary" type="button" data-close="yes" data-i18n="link.close"></button>
+			</div>
+		</host-dialog>
+
 		<host-panel id="panel">
 			<h2 data-i18n="panel.heading"></h2>
 			<div id="panel-card">
@@ -73,7 +103,10 @@
 					<input id="panel-done" class="form-check-input" type="checkbox">
 					<label for="panel-done" class="form-check-label" data-i18n="panel.done"></label>
 				</div>
-				<button id="panel-delete" class="btn btn-outline-danger" type="button" data-i18n="panel.delete"></button>
+				<p id="panel-who" class="panel-who" hidden></p>
+				<div id="panel-delete-box">
+					<button id="panel-delete" class="btn btn-outline-danger" type="button" data-i18n="panel.delete"></button>
+				</div>
 			</div>
 			<div id="panel-missing" hidden>
 				<p data-i18n="panel.missing"></p>

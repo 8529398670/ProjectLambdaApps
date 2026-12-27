@@ -3,6 +3,48 @@ board:
   todo: To do
   doing: Doing
   done: Done
+  first_name: Todo
+  button: "Board: {name}. Change board"
+  new: New board
+  rename: Rename board
+  delete: Delete board
+  new_question: What is the new board called?
+  new_yes: Make it
+  rename_question: What is the board called now?
+  rename_yes: Rename
+  no: Cancel
+  delete_question: "Delete the board {name} with all the cards on it? Undo brings it back, and the host keeps it for 30 days. If it is shared, the others lose it too."
+  delete_yes: Delete
+  delete_no: Keep it
+  delete_step: "Delete the board {name}"
+  missing: This board is not here any more.
+  show_first: Show the first board
+  gone: That board was deleted.
+share:
+  share: Share
+  finish: Finish sharing
+  working: "Sharing {done} of {total}"
+  people: People
+  link: View link
+  question: "Share the board {name}? It gets a group of its own with the same name, which the admins of this host can see, and all its cards go into that group. You choose the people after that. This cannot be taken back."
+  yes: Share
+  no: Not now
+  done: The board is shared. Add people to give them a place in it.
+  failed: Sharing stopped halfway. Press Finish sharing to go on.
+  needs_connection: Sharing needs a connection to the host.
+  read_only: You can look at this board but not change it.
+link:
+  heading: View link
+  text: Whoever has this link sees the board as it changes, and can change nothing. To stop it, open People.
+  address: Link
+  copy: Copy the link
+  copied: The link is copied.
+  close: Close
+  failed: The link could not be made.
+who:
+  you: you
+  made: "Made by {name}."
+  changed: "Last changed by {name}, {time}."
 list:
   add: Add a card
   add_to: Add a card to {name}
@@ -35,6 +77,7 @@ message:
   not_sorted: The list could not be sorted. Try again.
   not_searched: The cards could not be searched.
   not_read: The board cannot be read right now. What you see may be old.
+  board_deleted: Board deleted.
   try_again: Try again
 shortcuts:
   add: Add a card
