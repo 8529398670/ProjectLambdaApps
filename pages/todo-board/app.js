@@ -1016,13 +1016,19 @@ function updateHead() {
 	const text = sharing ? host.text( "share.working" , sharing ) : host.text( group ? "share.finish" : "share.share" );
 	if ( byId( "share-text" ).textContent !== text ) byId( "share-text" ).textContent = text;
 	byId( "link-button" ).hidden = !group || !isDone || !mayManage();
+	if ( byId( "board-menu" ).isOpen ) fillMenu();
 }
 
-// fillMenu fills the list of boards when the menu opens.
+// fillMenu fills the list of boards when the menu opens, and again if something else belongs in it
+// while it is open, such as a board that somebody just shared.
 function fillMenu() {
-	const item = ( text , run , { icon , isHere = false } = {} ) => {
+	const item = ( key , text , run , { icon , isHere = false } = {} ) => {
 		const button = document.createElement( "button" );
 		button.type = "button";
+		button.dataset.key = key;
+		// The piece does this too, but only when it opens.
+		button.setAttribute( "role" , "menuitem" );
+		button.tabIndex = -1;
 		const mark = ( name ) => Object.assign( document.createElement( "i" ) , { className: `bi bi-${name}` } );
 		if ( icon ) button.append( mark( icon ) );
 		button.append( Object.assign( document.createElement( "span" ) , { textContent: text } ) );
@@ -1034,11 +1040,16 @@ function fillMenu() {
 		button.addEventListener( "click" , run );
 		return button;
 	};
-	const items = sortedBoards().map( ( [ id ] ) => item( nameOfBoard( id ) , () => switchTo( id ) , { isHere: id === current } ) );
-	if ( !isHard() ) items.push( item( host.text( "board.new" ) , newBoard , { icon: "plus-lg" } ) );
-	if ( mayChange() ) items.push( item( host.text( "board.rename" ) , renameBoard , { icon: "pencil" } ) );
-	if ( mayManage() && boards.size > 1 ) items.push( item( host.text( "board.delete" ) , deleteBoard , { icon: "trash" } ) );
-	byId( "board-list" ).replaceChildren( ...items );
+	const items = sortedBoards().map( ( [ id ] ) => item( id , nameOfBoard( id ) , () => switchTo( id ) , { isHere: id === current } ) );
+	if ( !isHard() ) items.push( item( "new" , host.text( "board.new" ) , newBoard , { icon: "plus-lg" } ) );
+	if ( mayChange() ) items.push( item( "rename" , host.text( "board.rename" ) , renameBoard , { icon: "pencil" } ) );
+	if ( mayManage() && boards.size > 1 ) items.push( item( "delete" , host.text( "board.delete" ) , deleteBoard , { icon: "trash" } ) );
+	const list = byId( "board-list" );
+	const there = [ ...list.children ];
+	if ( there.length === items.length && items.every( ( one , at ) => one.isEqualNode( there[ at ] ) ) ) return;
+	const key = list.contains( document.activeElement ) ? document.activeElement.dataset.key : null;
+	list.replaceChildren( ...items );
+	if ( key !== null ) ( items.find( ( one ) => one.dataset.key === key ) ?? items[ 0 ] )?.focus();
 }
 
 byId( "board-menu" ).addEventListener( "open" , fillMenu );

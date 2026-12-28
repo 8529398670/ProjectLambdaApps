@@ -137,11 +137,14 @@ test( "a board that is shared shows others what is on it as it changes" , async 
 		await addCard( theirs , "Her own" );
 		await expect( titlesOf( theirs ) ).toHaveText( [ "Her own" ] );
 		const other = await accountOf( theirs );
-		await answering( owner , "yes" , () => run( mine , ( group , account ) => host.groups.change( group , { account , can: "change" } ).then( () => "" ) , group , other ) );
-
-		await theirs.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
+		// Her menu is open when the board comes, and the keyboard stays where it is.
 		await theirs.locator( "#board-button" ).click();
+		await expect( theirs.getByRole( "menuitem" ) ).toHaveText( [ "Todo" , "New board" , "Rename board" ] );
+		await page.keyboard.press( "ArrowDown" );
+		await expect( theirs.getByRole( "menuitem" , { name: "New board" } ) ).toBeFocused();
+		await answering( owner , "yes" , () => run( mine , ( group , account ) => host.groups.change( group , { account , can: "change" } ).then( () => "" ) , group , other ) );
 		await expect( theirs.getByRole( "menuitem" ) ).toHaveText( [ "Todo" , "Trip" , "New board" , "Rename board" , "Delete board" ] );
+		await expect( theirs.getByRole( "menuitem" , { name: "New board" } ) ).toBeFocused();
 		await theirs.getByRole( "menuitem" , { name: "Trip" } ).click();
 		await expect( titlesOf( theirs ) ).toHaveText( [ "Tickets" , "Passports" ] );
 		// She is a member, who does not manage the board.
