@@ -4,3 +4,10 @@ icon: check2-square
 description: Boards with three lists, to share with other people
 pages:
   /: apps/pages/todo-board
+# What Claude calls, and what a webhook runs.
+lambdas: [apps/lambdas/add-card, apps/lambdas/card-in]
+# clients/todo-extension, whose manifest has the key of this ID.
+clients:
+  extension:
+    origins: ["chrome-extension://chedgapabkkjoaoadagghldenfjfofbj"]
+    collections: {boards: read, cards: write}

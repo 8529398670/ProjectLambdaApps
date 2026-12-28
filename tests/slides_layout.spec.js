@@ -40,7 +40,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await frame.evaluate( async ( [ id , left_out , made ] ) => {
 				const { id: file } = await host.files.put( "videos" , id , new Blob( [ "%PDF" ] ) , { name: "a.pdf" } );
 				await host.files.delete( file , { forGood: true } );
-				await host.docs.set( "videos" , id , { left_out , exports: { pdf: { file , ...made } , pptx: { file , ...made } } } );
+				await host.docs.set( "videos" , id , { left_out , exports: { pdf: { file , ...made } , pptx: { file , ...made } } , google: { of: file , link: "https://docs.google.com/presentation/d/one/edit" } , site: { address: `https://slides.example.com/s/${"a".repeat( 22 )}/` , front: true , front_address: "https://slides.example.com/" } } );
 			} , [ id , files.slice( 1 , 3 ) , made ] );
 			await owner.reload();
 			const again = await appFrameOf( owner );
@@ -52,7 +52,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await expect( again.locator( "#export-count" ) ).toBeVisible();
 			await check( "export" );
 			await again.locator( "#export" ).getByRole( "button" , { name: "Cancel" } ).click();
-			await again.locator( "#video-files button" ).first().click();
+			await again.locator( ".file-save" ).first().click();
 			await expect( again.locator( ".host-message" ) ).toContainText( "not there any more" );
 			await check( "no-file" );
 			await again.locator( ".slide-open" ).nth( 1 ).click();

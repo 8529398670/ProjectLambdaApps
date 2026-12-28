@@ -1,0 +1,83 @@
+{
+	"name": {
+		"message": "Add to Todo"
+	},
+	"description": {
+		"message": "Puts the page you are on onto a board as a card"
+	},
+	"title": {
+		"message": "Card"
+	},
+	"note": {
+		"message": "Note"
+	},
+	"board": {
+		"message": "Board"
+	},
+	"add": {
+		"message": "Add card"
+	},
+	"added": {
+		"message": "Added"
+	},
+	"adding": {
+		"message": "Adding…"
+	},
+	"first_board": {
+		"message": "Todo"
+	},
+	"settings": {
+		"message": "Connection"
+	},
+	"failed": {
+		"message": "That did not work. Try again."
+	},
+	"offline": {
+		"message": "The host cannot be reached. Try again in a moment."
+	},
+	"connect": {
+		"message": "Connect"
+	},
+	"connect_heading": {
+		"message": "Connect to your boards"
+	},
+	"connect_first": {
+		"message": "Connect this extension to your boards first."
+	},
+	"ended": {
+		"message": "The connection was ended. Connect again."
+	},
+	"address": {
+		"message": "Address of your host"
+	},
+	"address_hint": {
+		"message": "What you open to see your boards, such as https://lambda.example.com"
+	},
+	"bad_address": {
+		"message": "That is no address of a host that has Todo."
+	},
+	"code": {
+		"message": "Open the page of the host, and see that it shows this code there:"
+	},
+	"open": {
+		"message": "Open it"
+	},
+	"waiting": {
+		"message": "Say yes there, then come back here."
+	},
+	"refused": {
+		"message": "You said no there."
+	},
+	"over": {
+		"message": "That took too long. Start again."
+	},
+	"connected": {
+		"message": "Connected. Press the extension on any page to add it as a card."
+	},
+	"disconnect": {
+		"message": "Forget this connection"
+	},
+	"disconnect_hint": {
+		"message": "To stop its key for good, go to Keys on the host."
+	}
+}

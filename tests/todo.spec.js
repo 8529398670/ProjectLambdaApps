@@ -717,7 +717,9 @@ test( "every task with the keyboard alone" , async ( { owner , browserName } ) =
 	await button( "Shampoo" ).focus();
 	await press( "Enter" );
 	await expect.poll( () => viewOf( frame ) ).toMatch( /^\/card\// );
-	await press( "Tab" , "Tab" , "Tab" , "Tab" , "Tab" );
+	// A field for a day has a stop for each of its parts, and how many is up to the browser.
+	const last = frame.getByRole( "button" , { name: "Delete card" , exact: true } );
+	for ( let left = 14; left > 0 && !await last.evaluate( ( button ) => button === document.activeElement ); left-- ) await press( "Tab" );
 	await expect( button( "Delete card" ) ).toBeFocused();
 	await press( "Enter" );
 	await expect( titles( frame , "doing" ) ).toHaveText( [ "Eggs" ] );

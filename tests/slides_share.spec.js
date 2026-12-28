@@ -27,7 +27,7 @@ test( "two people pick slides at the same time, and the export has what both see
 		expect( exports.pdf.pages ).toBe( 3 );
 		expect( left_out.length ).toBe( 5 );
 		// Both have the same file, and it has the slides that both picked.
-		for ( const [ who , frame ] of [ [ owner , mine ] , [ page , theirs ] ] ) expect( pagesIn( ( await saved( who , frame.locator( "#video-files button" ) ) ).contents ) ).toBe( 3 );
+		for ( const [ who , frame ] of [ [ owner , mine ] , [ page , theirs ] ] ) expect( pagesIn( ( await saved( who , frame.locator( "#video-files .file-save" ) ) ).contents ) ).toBe( 3 );
 	});
 });
 
@@ -167,7 +167,7 @@ test( "somebody who only reads has nothing to change, and can save what is there
 		expect( name ).toBe( "A lecture 2.jpg" );
 		expect( contents.subarray( 0 , 2 ).toString( "hex" ) ).toBe( "ffd8" );
 		await again.locator( "#slide-back" ).click();
-		const pdf = await saved( page , again.locator( "#video-files button" ) );
+		const pdf = await saved( page , again.locator( "#video-files .file-save" ) );
 		expect( [ pdf.name , pagesIn( pdf.contents ) ] ).toEqual( [ "A lecture.pdf" , 4 ] );
 		// The host refuses what the page does not offer.
 		const code = await again.evaluate( ( [ id , file ] ) => host.docs.addToList( "videos" , id , "left_out" , [ file ] ).then( () => "" , ( error ) => error.code ) , [ id , files[ 0 ] ] );
@@ -211,7 +211,7 @@ test( "a video as it was written before is opened, shared and used by somebody e
 		expect( await used( theirs ) ).toBe( "xx-xx" );
 		await expect.poll( () => theirs.locator( ".slide-card img" ).first().evaluate( ( picture ) => picture.naturalWidth ) ).toBe( 640 );
 		await expect( theirs.locator( "#video-files li" ) ).toHaveCount( 1 );
-		const { contents } = await saved( page , theirs.locator( "#video-files button" ) );
+		const { contents } = await saved( page , theirs.locator( "#video-files .file-save" ) );
 		expect( contents.toString().startsWith( "%PDF" ) ).toBe( true );
 		await expect( theirs.locator( "#video-share" ) ).toBeVisible();
 		await expect( mine.locator( "#video-here" ) ).toBeVisible();

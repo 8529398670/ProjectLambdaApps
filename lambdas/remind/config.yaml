@@ -1,0 +1,19 @@
+description: Tells a person that a card is due. The schedules of the board call it, and nothing else has to.
+collections:
+  cards: read
+timeout: 30s
+input:
+  type: object
+  properties:
+    card: {type: string, minLength: 1, maxLength: 128, description: The ID of the card}
+    at: {type: string, description: "The day and time that the reminder is for, such as 2027-03-01T09:00"}
+    says: {type: string, minLength: 1, maxLength: 200, description: The title of the notification}
+    name: {type: string, maxLength: 1000, description: "What the card is called, if the reminder may say it"}
+  required: [card, at, says]
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    told: {type: boolean}
+  required: [told]
+health: {card: none, at: "2027-03-01T09:00", says: A card is due}

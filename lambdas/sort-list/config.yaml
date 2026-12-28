@@ -1,4 +1,12 @@
+description: Sorts the cards of a list, by title or with the done ones last.
 collections:
   cards: write
 timeout: 30s
+input:
+  type: object
+  properties:
+    list: {type: string, minLength: 1, maxLength: 128, description: The ID of the list}
+    by: {type: string, enum: [title, done]}
+    board: {type: string, minLength: 1, maxLength: 128, description: "The ID of the board. Without it, the first board"}
+  required: [list, by]
 health: {list: todo, by: title}

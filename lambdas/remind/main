@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Tells a person that a card is due, unless it is done, gone or due at another time by now."""
+
+import json
+import sys
+
+from host import Failure , send
+
+# When a card with a day and no time is due. The page and add-card have the same.
+MORNING = "09:00"
+
+
+def is_over( context , given ):
+	"""Says whether nobody needs the reminder any more. A card that only devices can read is as the
+	page left it, because the page changes the reminder with the card."""
+	try:
+		card = send( context , "docs.get" , { "collection": "cards" , "id": given[ "card" ] } )[ "data" ]
+	except Failure as failure:
+		if failure.code == "not_found":
+			return True
+		if failure.code == "no_key":
+			return False
+		raise
+	due = f"{card.get( 'due' )}T{card.get( 'due_time' ) or MORNING}"
+	return bool( card.get( "done" ) ) or due != given[ "at" ]
+
+
+def run( given , context ):
+	if is_over( context , given ):
+		return { "told": False }
+	card = given[ "card" ]
+	told = {
+		"title": given[ "says" ] ,
+		"link": f"/card/{card}" ,
+		"doc": { "collection": "cards" , "id": card } ,
+		"tag": f"card:{card}" ,
+	}
+	if given.get( "name" ):
+		told[ "text" ] = given[ "name" ]
+	try:
+		send( context , "notices.send" , told )
+	except Failure as failure:
+		# It was deleted in this moment.
+		if failure.code != "not_found":
+			raise
+		return { "told": False }
+	return { "told": True }
+
+
+def main():
+	got = json.load( sys.stdin )
+	try:
+		answer = { "result": run( got[ "input" ] , got[ "context" ] ) }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

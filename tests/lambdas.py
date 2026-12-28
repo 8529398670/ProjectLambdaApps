@@ -91,11 +91,11 @@ def doc( name , data , revision=1 ):
 	return { "id": name , "revision": revision , "data": data }
 
 
-def call( name , given , docs=None , job=None , time=20 , **options ):
+def call( name , given , docs=None , job=None , time=20 , context=None , **options ):
 	"""Runs one call, and gives what the lambda answered and the requests it made."""
 	with PretendHost( docs or {} , **options ) as host:
 		Thread( target=host.serve_forever , args=( 0.01 , ) , daemon=True ).start()
-		context = {
+		context = ( context or {} ) | {
 			"address": f"http://127.0.0.1:{host.server_port}/_host/api" ,
 			"key": "a-key" ,
 			"request_id": "a-request" ,

@@ -1,3 +1,4 @@
+description: Finds the slides in a video that is there. The page of the app calls it, with the keys of the video.
 collections:
   videos: write
 jobs_only: true
@@ -5,4 +6,11 @@ memory: 2GB
 cpu: 3
 scratch: 6GB
 max_run: 1h
+input:
+  type: object
+  properties:
+    video: {type: string, minLength: 1, maxLength: 128, description: "The ID of the doc in the collection videos"}
+    tell: {type: object, description: "The texts of the notification at the end"}
+    docs: {type: boolean, description: "Whether the page gave the keys of the doc"}
+    run: {description: "What the page marks its own run with"}
 health: {}

@@ -1,3 +1,9 @@
 collections:
   videos: write
-lambdas: [lambdas/find-slides, lambdas/export-slides]
+lambdas:
+  - lambdas/find-slides
+  - lambdas/export-slides
+  - lambdas/from-link
+  - lambdas/to-google
+  - lambdas/publish-slides
+guide: guide.md

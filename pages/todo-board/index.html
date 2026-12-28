@@ -66,6 +66,7 @@
 			<div class="face">
 				<button class="face-tick" type="button"><i class="bi" aria-hidden="true"></i></button>
 				<button class="face-title" type="button"><span></span></button>
+				<span class="face-due" role="img" hidden><i class="bi bi-clock" aria-hidden="true"></i><span></span></span>
 				<span data-move></span>
 				<button class="face-retry" type="button" hidden><i class="bi bi-exclamation-triangle" aria-hidden="true"></i><span data-i18n="card.retry"></span></button>
 			</div>
@@ -103,6 +104,28 @@
 					<input id="panel-done" class="form-check-input" type="checkbox">
 					<label for="panel-done" class="form-check-label" data-i18n="panel.done"></label>
 				</div>
+				<fieldset id="panel-due-box">
+					<legend data-i18n="due.heading"></legend>
+					<div class="panel-due">
+						<host-field>
+							<label data-i18n="due.day"></label>
+							<input id="panel-due" class="form-control" type="date" min="2000-01-01" max="2999-12-31">
+						</host-field>
+						<host-field>
+							<label data-i18n="due.time"></label>
+							<input id="panel-time" class="form-control" type="time">
+						</host-field>
+						<button id="panel-due-remove" class="btn btn-outline-secondary" type="button" data-i18n="due.remove" hidden></button>
+					</div>
+					<div id="panel-names-box" hidden>
+						<p class="panel-hint" data-i18n="due.hint"></p>
+						<div class="form-check">
+							<input id="panel-names" class="form-check-input" type="checkbox" aria-describedby="panel-names-hint">
+							<label for="panel-names" class="form-check-label" data-i18n="due.names"></label>
+						</div>
+						<p id="panel-names-hint" class="panel-hint" data-i18n="due.names_hint"></p>
+					</div>
+				</fieldset>
 				<p id="panel-who" class="panel-who" hidden></p>
 				<div id="panel-delete-box">
 					<button id="panel-delete" class="btn btn-outline-danger" type="button" data-i18n="panel.delete"></button>

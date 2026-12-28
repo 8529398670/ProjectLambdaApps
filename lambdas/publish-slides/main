@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Puts the slides of a video on the public site of the app, as one page with the pictures, or takes
+them down again. The address has a part that nobody can guess, and search engines are told to leave it
+out. The person can have the same page as the first one of the site too."""
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import sys
+import tempfile
+from datetime import datetime , timezone
+
+from PIL import Image
+
+import page
+import pictures
+from host import Failure , Host
+
+SITE = "slides"
+FRONT = "index.html"
+# A file here says whose slides the first page has, without giving their address away.
+MARKS = "front"
+# Browsers of today show nothing larger any better.
+WIDEST = 1920
+# How long it waits for somebody else who is publishing.
+WAIT = 60
+# The host takes 6 MB in one request, and Base64 makes them a third longer.
+AT_ONCE = 3 * 1024 * 1024
+MOST_PATHS = 100
+
+
+def slides_of( data ):
+	"""The slides that are wanted, in order."""
+	left_out = data.get( "left_out" )
+	left_out = { name for name in left_out if isinstance( name , str ) } if isinstance( left_out , list ) else set()
+	found = data.get( "slides" ) if isinstance( data.get( "slides" ) , list ) else []
+	return [ one for one in found if isinstance( one , dict ) and isinstance( one.get( "file" ) , str ) and one[ "file" ] not in left_out ]
+
+
+def paths_below( host , folder ):
+	found , after = [] , None
+	while True:
+		listed = host.send( "sites.list" , { "site": SITE , "prefix": f"{folder}/" } | ( { "after": after } if after else {} ) )
+		found += [ one[ "path" ] for one in listed[ "items" ] ]
+		after = listed.get( "next" )
+		if not after:
+			return found
+
+
+def mark_of( place ):
+	return f"{MARKS}/{hashlib.sha256( place.encode() ).hexdigest()}.txt"
+
+
+def in_parts( all_of , count ):
+	return [ all_of[ at : at + count ] for at in range( 0 , len( all_of ) , count ) ]
+
+
+class Update:
+	"""One change of the site, which shows as a whole or not at all."""
+
+	def __init__( self , host ):
+		self.host , self.items , self.size = host , [] , 0
+
+	def __enter__( self ):
+		begun = self.host.send( "sites.begin" , { "site": SITE , "wait": WAIT } )
+		self.id , self.address = begun[ "update" ] , begun[ "address" ].rstrip( "/" )
+		return self
+
+	def __exit__( self , kind , *_ ):
+		if kind is None:
+			self.flush()
+			self.host.send( "sites.finish" , { "update": self.id } )
+			return
+		try:
+			self.host.send( "sites.cancel" , { "update": self.id } )
+		except Failure:
+			# It ends by itself after a while.
+			pass
+
+	def put( self , path , contents , **more ):
+		if self.items and self.size + len( contents ) > AT_ONCE:
+			self.flush()
+		self.items.append( { "path": path , "data": base64.b64encode( contents ).decode() , **more } )
+		self.size += len( contents )
+
+	def flush( self ):
+		if self.items:
+			self.host.send( "sites.put" , { "update": self.id , "items": self.items } )
+		self.items , self.size = [] , 0
+
+	def remove( self , paths ):
+		for some in in_parts( paths , MOST_PATHS ):
+			self.host.send( "sites.remove" , { "update": self.id , "paths": some } )
+
+
+def prepare( host , slide , folder , box ):
+	"""Gives the picture of a slide as it is shown, with its size."""
+	source , target = os.path.join( folder , "picture" ) , os.path.join( folder , "cut.jpg" )
+	host.read_file( slide[ "file" ] , source , lambda done , size: None )
+	picture = pictures.prepare( source , target , box )
+	if picture.width > WIDEST:
+		with Image.open( picture.path ) as image:
+			height = max( 1 , round( picture.height * WIDEST / picture.width ) )
+			image.convert( "RGB" ).resize( ( WIDEST , height ) , Image.LANCZOS ).save( target , "JPEG" , quality=90 )
+		picture = pictures.Picture( target , WIDEST , height , False )
+	with open( picture.path , "rb" ) as file:
+		return file.read() , picture.width , picture.height
+
+
+def read( host , doc ):
+	return host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+
+
+def save( host , doc , site ):
+	change = { "verb": "docs.set" , "input": { "fields": { "site": site } } } if site else { "verb": "docs.remove" , "input": { "fields": [ "/site" ] } }
+	host.send( change[ "verb" ] , change[ "input" ] | { "collection": "videos" , "id": doc } )
+
+
+def folder_of( data ):
+	"""Where the slides of a video are, if they are published."""
+	site = data.get( "site" )
+	name = site.get( "folder" ) if isinstance( site , dict ) else None
+	return name if isinstance( name , str ) and name.startswith( "s/" ) and name[ 2: ].replace( "-" , "" ).replace( "_" , "" ).isalnum() else None
+
+
+def publish( host , given , data , folder ):
+	chosen = slides_of( data )
+	if not chosen:
+		raise Failure( 400 , "no_slides" , "There are no slides to publish." )
+	is_front , texts = bool( given.get( "front" ) ) , given.get( "texts" ) or {}
+	box , shown = pictures.read_crop( data.get( "crop" ) ) , []
+	with Update( host ) as update:
+		# The address stays when it is published again, also by somebody else a moment ago.
+		place = folder_of( read( host , given[ "video" ] ) ) or f"s/{secrets.token_urlsafe( 16 )}"
+		before , mark = set( paths_below( host , place ) ) , mark_of( place )
+		marks = set( paths_below( host , MARKS ) )
+		for number , slide in enumerate( chosen , 1 ):
+			host.send( "run.progress" , { "done": round( ( number - 1 ) / len( chosen ) , 3 ) , "text": "loading" } )
+			if host.send( "run.cancelled" , {} )[ "cancelled" ]:
+				raise Failure( 400 , "cancelled" , "It was cancelled." )
+			contents , width , height = prepare( host , slide , folder , box )
+			path = f"{place}/{number}.jpg"
+			update.put( path , contents , unlisted=True )
+			before.discard( path )
+			shown.append( { "path": f"/{path}" , "width": width , "height": height , "at": slide.get( "at" ) } )
+		title = " ".join( str( data.get( "title" ) or "" ).split() )[ :200 ] or "Slides"
+		text = page.of( title , shown , texts ).encode( "utf-8" , "replace" )
+		update.put( f"{place}/index.html" , text , unlisted=True )
+		before.discard( f"{place}/index.html" )
+		for name , contents in page.files():
+			update.put( name , contents )
+		if is_front:
+			update.put( FRONT , text )
+			update.put( mark , b"" , unlisted=True )
+			before |= marks - { mark }
+		elif mark in marks:
+			before |= { FRONT , mark }
+		gone = sorted( before )
+		update.flush()
+		update.remove( gone )
+		address = update.address
+		host.send( "run.outside" , {} )
+	site = {
+		"folder": place , "address": f"{address}/{place}/" , "front": is_front , "slides": len( shown ) ,
+		"made_at": datetime.now( timezone.utc ).strftime( "%Y-%m-%dT%H:%M:%SZ" ) ,
+	}
+	if is_front:
+		site[ "front_address" ] = f"{address}/"
+	save( host , given[ "video" ] , site )
+	return site
+
+
+def take_down( host , given , data ):
+	place = folder_of( data )
+	if not place:
+		save( host , given[ "video" ] , None )
+		return None
+	with Update( host ) as update:
+		gone , mark = paths_below( host , place ) , mark_of( place )
+		# Another video can be the first page by now, and that one stays.
+		if mark in paths_below( host , MARKS ):
+			gone += [ FRONT , mark ]
+		update.remove( gone )
+		host.send( "run.outside" , {} )
+	if gone:
+		# Out of the older versions too, so that nobody brings them back by going back.
+		for some in in_parts( gone , MOST_PATHS ):
+			host.send( "sites.forget" , { "site": SITE , "paths": some } )
+	save( host , given[ "video" ] , None )
+	return None
+
+
+def main():
+	call = json.load( sys.stdin )
+	given , host = call[ "input" ] , Host( call[ "context" ] )
+	scratch = "/scratch" if os.path.isdir( "/scratch" ) else None
+	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
+		try:
+			if "video" in given:
+				data = read( host , given[ "video" ] )
+				answer = { "result": take_down( host , given , data ) if given.get( "down" ) else publish( host , given , data , folder ) }
+			else:
+				page.of( "Slides" , [ { "path": "/s/a/1.jpg" , "width": 16 , "height": 9 , "at": 0 } ] , {} )
+				answer = { "result": {} }
+		except Failure as failure:
+			answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

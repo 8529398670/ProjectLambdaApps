@@ -4,3 +4,9 @@ icon: film
 description: A picture of every slide in the video of a lecture
 pages:
   /: apps/pages/video-slides
+# The site that "Publish" puts slides on. Write the address of your own here, add it to the tunnel for
+# the port of the site server, and allow it under Public in the settings of the host.
+# sites:
+#   slides:
+#     address: https://slides.example.com
+#     published_by: [apps/lambdas/publish-slides]

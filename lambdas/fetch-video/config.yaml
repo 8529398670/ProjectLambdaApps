@@ -1,0 +1,13 @@
+description: Fetches a video from its address, or from that of a page that shows it.
+allowed_hosts: any
+jobs_only: true
+memory: 1GB
+cpu: 1
+scratch: 6GB
+max_run: 1h
+input:
+  type: object
+  properties:
+    address: {type: string, minLength: 1, maxLength: 2048}
+  additionalProperties: false
+health: {}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Todo</title>
+	<link rel="stylesheet" href="style.css">
+	<script type="module" src="add.js"></script>
+</head>
+<body class="popup">
+	<form id="card" hidden>
+		<label for="title" data-text="title"></label>
+		<input id="title" maxlength="1000" required autocomplete="off">
+		<label for="note" data-text="note"></label>
+		<textarea id="note" rows="3" maxlength="100000"></textarea>
+		<div id="board-box" hidden>
+			<label for="board" data-text="board"></label>
+			<select id="board"></select>
+		</div>
+		<div class="buttons">
+			<button id="add" data-text="add"></button>
+			<button id="settings" class="quiet" type="button" data-text="settings"></button>
+		</div>
+	</form>
+	<p id="said" role="status"></p>
+	<button id="connect" type="button" data-text="connect" hidden></button>
+</body>
+</html>

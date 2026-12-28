@@ -4,8 +4,8 @@ Apps for [ProjectLambda](https://github.com/8529398670/ProjectLambda), a self-ho
 
 | App | Pages and lambdas |
 | --- | --- |
-| [Todo](setup/todo.yaml): boards with three lists, to share with other people | `pages/todo-board`, `lambdas/sort-list` |
-| [Slides](setup/slides.yaml): a picture of every slide in the video of a lecture, and a PDF or a PowerPoint file of those that are wanted. A video can be shared with people, who pick, crop and export it together; only one export of a kind runs at a time | `pages/video-slides`, `lambdas/find-slides`, `lambdas/export-slides` |
+| [Todo](setup/todo.yaml): boards with three lists, to share with other people. A card can have a day, with a reminder. Claude, a webhook and a browser extension can add cards | `pages/todo-board`, `lambdas/sort-list`, `lambdas/remind`, `lambdas/add-card`, `lambdas/card-in`, `clients/todo-extension` |
+| [Slides](setup/slides.yaml): a picture of every slide in the video of a lecture, and a PDF or a PowerPoint file of those that are wanted. A video can be shared with people, who pick, crop and export it together; only one export of a kind runs at a time. A video can come from a link, an export can go to Google Slides, and the slides can be published as a page for everybody | `pages/video-slides`, `lambdas/from-link`, `lambdas/fetch-video`, `lambdas/find-slides`, `lambdas/export-slides`, `lambdas/to-google`, `lambdas/publish-slides` |
 
 ## Adding it to a host
 
@@ -17,6 +17,11 @@ docker/host.sh add-app - < todo.yaml
 ```
 
 The files in `setup/` say which pages an app has, with `apps` as the name of the repo.
+
+## Cards from elsewhere
+
+- **Another service**: add an incoming webhook on the People page of the host, for Todo and `card-in`, that can only add cards. It takes a JSON object or a form with `title`, `text` or `link`. `?board=<ID>` after its address picks a board, whose ID is in the address of the board, and `&list=<ID>` a list.
+- **The browser extension**, for Chrome and Edge: `scripts/extension.sh` puts it together in `dist/todo-extension`. Load that folder on the page for extensions, with Developer mode on. Its first press asks for the address of the host.
 
 ## Tests
 

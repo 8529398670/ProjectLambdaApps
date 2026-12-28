@@ -21,6 +21,17 @@
 				<div id="drop">
 					<p data-i18n="list.hint"></p>
 					<button id="list-add" class="btn btn-primary" type="button" data-i18n="list.add"></button>
+					<form id="link">
+						<host-field>
+							<label data-i18n="link.address"></label>
+							<input id="link-address" class="form-control" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="2048">
+						</host-field>
+						<button class="btn btn-outline-secondary" type="submit" data-i18n="link.start"></button>
+					</form>
+					<div id="named">
+						<label class="pick"><input id="named-pick" class="form-check-input" type="checkbox" aria-describedby="named-hint"><span data-i18n="notice.named"></span></label>
+						<p id="named-hint" data-i18n="notice.named_hint"></p>
+					</div>
 				</div>
 				<div id="list-videos" class="card" hidden></div>
 				<p id="list-empty" data-i18n="list.empty"></p>
@@ -47,6 +58,7 @@
 						<button id="video-find" class="btn btn-primary" type="button" data-i18n="video.find" hidden></button>
 						<button id="video-export" class="btn btn-primary" type="button" data-i18n="video.export" hidden></button>
 						<button id="video-crop" class="btn btn-outline-secondary" type="button" data-i18n="video.crop" hidden></button>
+						<button id="video-publish" class="btn btn-outline-secondary" type="button" data-i18n="site.publish" hidden></button>
 					</div>
 					<div id="export-state" hidden>
 						<p id="export-text" role="status"></p>
@@ -55,6 +67,17 @@
 					</div>
 					<p id="export-failed" class="alert alert-danger" role="alert" hidden></p>
 					<ul id="video-files" class="card" hidden></ul>
+					<div id="outside-state" hidden>
+						<p id="outside-text" role="status"></p>
+						<progress id="outside-progress" max="100"></progress>
+					</div>
+					<p id="outside-failed" class="alert alert-danger" role="alert" hidden></p>
+					<div id="video-site" class="card" hidden>
+						<p data-i18n="site.there"></p>
+						<a id="site-address" target="_blank" rel="noreferrer"></a>
+						<a id="site-front" target="_blank" rel="noreferrer" hidden></a>
+						<button id="site-down" class="btn btn-outline-danger" type="button" data-i18n="site.down"></button>
+					</div>
 					<p id="video-hint" hidden><span id="video-hint-text"></span> <span class="with-keys" id="video-hint-keys" data-i18n="video.hint_keys"></span></p>
 					<div id="video-slides"></div>
 					<button id="video-delete" class="btn btn-outline-danger" type="button" data-i18n="video.delete"></button>
@@ -136,6 +159,26 @@
 			</div>
 		</host-dialog>
 
+		<host-dialog id="google">
+			<h2 class="h4" data-i18n="google.heading"></h2>
+			<p data-i18n="google.about"></p>
+			<div class="buttons">
+				<button class="btn btn-primary" type="button" data-close="yes" data-i18n="google.start"></button>
+				<button class="btn btn-outline-secondary" type="button" data-close="" data-i18n="export.leave"></button>
+			</div>
+		</host-dialog>
+
+		<host-dialog id="publish">
+			<h2 class="h4" data-i18n="site.heading"></h2>
+			<p id="publish-count"></p>
+			<p data-i18n="site.about"></p>
+			<label class="pick"><input id="publish-front" class="form-check-input" type="checkbox"><span data-i18n="site.front"></span></label>
+			<div class="buttons">
+				<button class="btn btn-primary" type="button" data-close="yes" data-i18n="site.publish"></button>
+				<button class="btn btn-outline-secondary" type="button" data-close="" data-i18n="export.leave"></button>
+			</div>
+		</host-dialog>
+
 		<template id="row">
 			<button class="row-button" type="button">
 				<span class="row-title"></span>
@@ -152,7 +195,9 @@
 		<template id="file">
 			<li>
 				<span class="file-about"></span>
-				<button class="btn btn-outline-secondary" type="button" data-i18n="export.save"></button>
+				<a class="file-google" target="_blank" rel="noreferrer" data-i18n="google.open" hidden></a>
+				<button class="file-send btn btn-outline-secondary" type="button" data-i18n="google.send" hidden></button>
+				<button class="file-save btn btn-outline-secondary" type="button" data-i18n="export.save"></button>
 			</li>
 		</template>
 	</body>

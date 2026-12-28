@@ -4,12 +4,15 @@
 // time when there was only one. A board that is shared has a group of its own, and the board and
 // its cards are saved under it.
 
+import { dayOf , follow , isLate , showDay , timeOf } from "./reminders.js";
+
 const FIRST = "main";
 
 // Between two cards there is room for many moves before their numbers are too
-// close to put another one in the middle.
+// close to put another one in the middle. Those of cards that a lambda added are the time in
+// milliseconds, where a number has room for only a few places after the point.
 const STEP = 1024;
-const CLOSEST = 0.000001;
+const CLOSEST = 0.001;
 
 // The most changes in one batch, and how many docs go under a group in one call.
 const BATCH = 500;
@@ -171,6 +174,7 @@ function takeAll( boardDocs , cardDocs ) {
 		else cards.set( id , card );
 	}
 	for ( const id of typed.keys() ) if ( cards.has( id ) ) mergeTyped( id );
+	const mine = placeOwn();
 	const was = current;
 	const isGone = current !== null && !boards.has( current );
 	if ( isGone ) {
@@ -190,13 +194,25 @@ function takeAll( boardDocs , cardDocs ) {
 	if ( current !== was || groupOf( current ) !== namesOf ) learnGroup();
 	draw();
 	if ( searchField.value ) search();
-	if ( host.isOnline && !isHard() ) putRight();
+	if ( host.isOnline && !isHard() ) putRight( mine );
+}
+
+// placeOwn puts cards of this person that name no board on their first one. A lambda that only adds
+// cannot know which that is, and `main` can be somebody else's. It gives those cards.
+function placeOwn() {
+	if ( isHard() || ( boards.has( FIRST ) && isMine( FIRST ) ) || home() === null ) return [];
+	const own = [ ...cards ].filter( ( [ id , card ] ) => marks.get( id )?.owner === host.me.id && !card.board );
+	for ( const [ , card ] of own ) card.board = home();
+	return own.map( ( [ id ] ) => id );
 }
 
 // putRight looks after cards of this person that were added without a connection. One whose board
 // was shared meanwhile goes into its group. One whose board was deleted meanwhile is on no board,
-// so the person is asked.
-function putRight() {
+// so the person is asked. Those that were just placed get their board saved.
+function putRight( placed ) {
+	const moves = placed.filter( ( id ) => !tried.has( `board ${id}` ) ).slice( 0 , BATCH );
+	for ( const id of moves ) tried.add( `board ${id}` );
+	if ( moves.length > 0 ) host.docs.batch( moves.map( ( id ) => ( { verb: "docs.set" , input: { collection: "cards" , id , fields: { board: cards.get( id ).board } } } ) ) ).catch( () => {} );
 	const own = [ ...cards ].filter( ( [ id ] ) => !lost.has( id ) && marks.get( id )?.owner === host.me.id );
 	const alone = own.filter( ( [ id , card ] ) => !marks.get( id ).isShared && !tried.has( id ) && boards.get( boardOf( card ) )?.data.shared === true );
 	for ( const group of new Set( alone.map( ( [ , card ] ) => groupOf( boardOf( card ) ) ).filter( Boolean ) ) ) {
@@ -562,6 +578,15 @@ function drawFace( id , card ) {
 	face.dataset.name = title;
 	const isLost = lost.has( id ) || unwritten.has( id );
 	face.classList.toggle( "is-lost" , isLost );
+	const due = face.querySelector( ".face-due" );
+	due.hidden = dayOf( card ) === null;
+	if ( !due.hidden ) {
+		const late = isLate( card );
+		due.classList.toggle( "is-late" , late );
+		const day = showDay( card );
+		due.querySelector( "span" ).textContent = day;
+		due.setAttribute( "aria-label" , host.text( late ? "due.was" : "due.is" , { day } ) );
+	}
 	face.querySelector( ".face-retry" ).hidden = !isLost;
 	const tick = face.querySelector( ".face-tick" );
 	tick.disabled = !mayChange();
@@ -617,6 +642,7 @@ function draw() {
 	for ( const id of faces.keys() ) if ( !cards.has( id ) ) faces.delete( id );
 	updateHead();
 	if ( open !== null ) fillPanel();
+	if ( started && !isHard() ) remind();
 }
 
 // Panel
@@ -655,10 +681,51 @@ function fillPanel() {
 	byId( "panel-list" ).disabled = !may;
 	byId( "panel-done" ).checked = Boolean( card.done );
 	byId( "panel-done" ).disabled = !may;
+	fillDue( card , may );
 	// An element with a text of the host is shown or hidden by the host, so the box is.
 	byId( "panel-delete-box" ).hidden = !may;
 	showWho();
 }
+
+const dueDay = byId( "panel-due" );
+const dueTime = byId( "panel-time" );
+const dueNames = byId( "panel-names" );
+
+function fillDue( card , may ) {
+	const day = dayOf( card );
+	// What is being typed there is not a day yet.
+	if ( dueDay !== document.activeElement ) dueDay.value = day ?? "";
+	if ( dueTime !== document.activeElement ) dueTime.value = timeOf( card ) ?? "";
+	dueDay.disabled = !may;
+	dueTime.disabled = !may || day === null;
+	byId( "panel-due-remove" ).hidden = !may || day === null;
+	byId( "panel-names-box" ).hidden = !may || day === null;
+	dueNames.checked = boards.get( current )?.data.names_in_reminders === true;
+}
+
+// setDue takes a day and a time. The reminder is for whoever set them last.
+function setDue( due , time ) {
+	const card = cards.get( open );
+	if ( !card || !mayChange() ) return;
+	if ( due === dayOf( card ) && time === timeOf( card ) ) return;
+	change( open , { due , due_time: due === null ? null : time , due_by: due === null ? null : host.me.id } );
+}
+
+// The names of cards are for the devices only, unless the person says otherwise for the board.
+function setNames( isNamed ) {
+	const id = current;
+	if ( !mayChange() ) return;
+	boards.get( id ).data.names_in_reminders = isNamed;
+	save( () => host.docs.set( "boards" , id , { names_in_reminders: isNamed } ) );
+}
+
+// The reminders of this person: for the cards whose day they set, on boards that are there.
+const remind = follow( async () => {
+	await queue;
+	if ( !started || stale || !host.isOnline ) return null;
+	const isMine = ( id , card ) => !lost.has( id ) && boards.has( boardOf( card ) ) && ( card.due_by ?? marks.get( id )?.owner ?? host.me.id ) === host.me.id;
+	return { cards , isMine , mayName: ( card ) => boards.get( boardOf( card ) )?.data.names_in_reminders === true };
+});
 
 // showWho says quietly who made the card and who changed it last, on a board that is shared.
 function showWho() {
@@ -882,6 +949,13 @@ titleField.addEventListener( "keydown" , ( event ) => {
 	panel.close();
 });
 byId( "panel-done" ).addEventListener( "change" , ( event ) => { if ( mayChange() ) change( open , { done: event.target.checked } ); } );
+dueDay.addEventListener( "change" , () => { if ( dueDay.value || !dueDay.validity.badInput ) setDue( dueDay.value || null , dueTime.value || null ); } );
+dueTime.addEventListener( "change" , () => { if ( dueDay.value ) setDue( dueDay.value , dueTime.value || null ); } );
+dueNames.addEventListener( "change" , () => setNames( dueNames.checked ) );
+byId( "panel-due-remove" ).addEventListener( "click" , () => {
+	setDue( null , null );
+	dueDay.focus();
+});
 byId( "panel-list" ).addEventListener( "change" , ( event ) => { if ( mayChange() ) move( open , event.target.value , cardsIn( event.target.value ).length ); } );
 byId( "panel-delete" ).addEventListener( "click" , () => {
 	if ( !mayChange() ) return;
@@ -1262,6 +1336,7 @@ async function start() {
 		if ( started ) return;
 		takeAll( boardDocs , cardDocs );
 		started = true;
+		if ( !isHard() ) remind();
 		if ( current !== null ) showView( host.view );
 		document.documentElement.dataset.started = "yes";
 	} catch ( error ) {
@@ -1289,7 +1364,10 @@ host.on( "leave" , () => {
 	for ( const [ id , card ] of [ ...lost ] ) create( id , card );
 });
 // What was asked in vain is asked again.
-host.on( "online" , ( { isOnline } ) => { if ( isOnline && current !== null && namesOf === undefined ) learnGroup(); } );
+host.on( "online" , ( { isOnline } ) => {
+	if ( isOnline && current !== null && namesOf === undefined ) learnGroup();
+	if ( isOnline && !isHard() ) remind();
+});
 await start();
 
 // The list of the card with the focus gets the new one, or else the one that is seen first.

@@ -1,7 +1,15 @@
+description: Makes a PDF or a PowerPoint file of the slides of a video. The page of the app calls it, with the keys of the video.
 collections:
   videos: write
 jobs_only: true
 memory: 1GB
 scratch: 2GB
 max_run: 15m
+input:
+  type: object
+  properties:
+    video: {type: string, minLength: 1, maxLength: 128, description: "The ID of the doc in the collection videos"}
+    kind: {type: string, description: "pdf or pptx"}
+    size: {description: "How large the pictures get"}
+    run: {description: "What the page marks its own run with"}
 health: {}

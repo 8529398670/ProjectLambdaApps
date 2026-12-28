@@ -7,7 +7,7 @@ import path from "node:path";
 import { appFrameOf , expect } from "../../ProjectLambda/tests/browser/fixtures.js";
 
 export { appFrameOf , breakCalls , expect , mendCalls , refuseCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
-export { checkOf , LONG , SIZES } from "../../ProjectLambda/tests/browser/fits.js";
+export { barriersIn , checkOf , LONG , SIZES } from "../../ProjectLambda/tests/browser/fits.js";
 
 const made = new Map();
 
@@ -147,7 +147,7 @@ export async function exportBoth( owner ) {
 	await exportAs( frame , "pptx" , "16:9" );
 	await expect( message( frame ) ).toContainText( "The PowerPoint file is ready." , FOUND );
 	await expect( frame.locator( "#video-files li" ) ).toHaveCount( 2 );
-	const pptx = await saved( owner , frame.locator( "#video-files button" ).last() );
+	const pptx = await saved( owner , frame.locator( "#video-files .file-save" ).last() );
 	expect( pptx.name ).toBe( "A lecture.pptx" );
 	expect( pptx.contents.subarray( 0 , 2 ).toString() ).toBe( "PK" );
 

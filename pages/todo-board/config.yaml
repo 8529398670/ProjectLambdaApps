@@ -1,4 +1,5 @@
 collections:
   boards: write
   cards: write
-lambdas: [lambdas/sort-list]
+lambdas: [lambdas/sort-list, lambdas/remind]
+guide: guide.md

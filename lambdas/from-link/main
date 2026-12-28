@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Has a video fetched into its doc and its slides found, one after the other, and tells the person at
+the end. It does nothing itself, but it holds the keys of the doc, which the one that fetches never
+gets."""
+
+import json
+import sys
+import threading
+
+import tell
+from host import Failure , Host
+from runs import Claim
+
+# How much of the whole is the fetching.
+FETCHED = 0.4
+
+
+class Watch:
+	"""Looks now and then whether the job has to end, while something else is waited for. When the host
+	stops, a job for docs that only devices can read is over, and nobody else could say so."""
+
+	def __init__( self , host , given , claim ):
+		self.host , self.given , self.claim , self.over = host , given , claim , threading.Event()
+		threading.Thread( target=self.look , daemon=True ).start()
+
+	def look( self ):
+		while not self.over.wait( 2 ):
+			try:
+				asked = self.host.send( "run.cancelled" , {} )
+				if not asked[ "cancelled" ]:
+					continue
+				if asked.get( "reason" ) == "host_stops" and self.given.get( "docs" ):
+					tell.send( self.host , self.given , "failed" )
+				self.claim.release()
+			except ( Failure , OSError ):
+				pass
+			return
+
+
+def run( host , given ):
+	doc = given[ "video" ]
+	claim = Claim( host , doc , "find" , given.get( "run" ) )
+	about = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+	claim.start( about )
+	claim.tell( 0 , "fetching" )
+	watch = Watch( host , given , claim )
+	try:
+		# After a restart it can be there already.
+		if not isinstance( about.get( "file" ) , str ):
+			fetch( host , given , about )
+		# From here on the other one says that it goes on.
+		claim.end()
+		found = host.send( "lambdas.call" , {
+			"lambda": "lambdas/find-slides" , "input": { "video": doc , "run": given.get( "run" ) } ,
+			"progress": [ FETCHED , 1 ] , **keys( given ) ,
+		})
+	except BaseException:
+		claim.release()
+		tell.send( host , given , "failed" )
+		raise
+	finally:
+		watch.over.set()
+	tell.send( host , given , "ready" )
+	return found
+
+
+def keys( given ):
+	"""The keys go on only to the one that looks through the video."""
+	return { "docs": { "videos": [ given[ "video" ] ] } } if given.get( "docs" ) else {}
+
+
+def fetch( host , given , about ):
+	doc = given[ "video" ]
+	got = host.send( "lambdas.call" , {
+		"lambda": "lambdas/fetch-video" , "input": { "address": given[ "address" ] } ,
+		"into": { "collection": "videos" , "doc": doc } , "progress": [ 0 , FETCHED ] ,
+	})
+	fields = { "file": got[ "file" ] }
+	if got[ "title" ] and not str( about.get( "title" ) or "" ).strip():
+		fields[ "title" ] = got[ "title" ]
+		if given.get( "tell" , {} ).get( "named" ):
+			given[ "tell" ][ "name" ] = got[ "title" ]
+	host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": fields } )
+
+
+def main():
+	call = json.load( sys.stdin )
+	given = call[ "input" ]
+	try:
+		answer = { "result": run( Host( call[ "context" ] ) , given ) if "video" in given else {} }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

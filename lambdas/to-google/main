@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Sends the PowerPoint file of a video to the Google Drive of the person, where Google makes slides of
+it. It sees only the files that this app put there."""
+
+import json
+import os
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+from host import Failure , Host
+
+UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+SLIDES = "application/vnd.google-apps.presentation"
+# Google turns no larger file into slides.
+LARGEST = 100 * 1024 * 1024
+
+
+def ask( request ):
+	try:
+		return urllib.request.urlopen( request , timeout=600 )
+	except urllib.error.HTTPError as error:
+		said = error.read( 2000 ).decode( errors="replace" )
+		print( f"Google said {error.code}: {said}" , file=sys.stderr )
+		if error.code in ( 401 , 403 ) and "storageQuota" not in said:
+			raise Failure( 400 , "refused" , "Google did not allow it. Connect the account again." ) from None
+		if "storageQuota" in said:
+			raise Failure( 400 , "drive_full" , "Your Google Drive is full." ) from None
+		raise Failure( 502 , "google_failed" , "Google did not take the file. Try again later." ) from None
+	except OSError as error:
+		print( f"Google was not reached: {error}" , file=sys.stderr )
+		raise Failure( 502 , "google_failed" , "Google cannot be reached right now." ) from None
+
+
+def send( host , doc , folder ):
+	data = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
+	made = ( data.get( "exports" ) or {} ).get( "pptx" ) or {}
+	if not isinstance( made.get( "file" ) , str ):
+		raise Failure( 400 , "no_file" , "There is no PowerPoint file of this video." )
+	path = os.path.join( folder , "slides.pptx" )
+	host.read_file( made[ "file" ] , path , lambda done , size: None )
+	size = os.path.getsize( path )
+	if size > LARGEST:
+		raise Failure( 400 , "too_large" , "Google takes 100 MB at most." )
+	token = host.send( "services.token" , { "service": "google" } )[ "token" ]
+	title = str( data.get( "title" ) or "" ).strip()[ :200 ] or "Slides"
+	about = {
+		"Authorization": f"Bearer {token}" , "Content-Type": "application/json; charset=UTF-8" ,
+		"X-Upload-Content-Type": PPTX , "X-Upload-Content-Length": str( size ) ,
+	}
+	host.send( "run.outside" , {} )
+	with ask( urllib.request.Request( UPLOAD , data=json.dumps( { "name": title , "mimeType": SLIDES } ).encode() , headers=about ) ) as answer:
+		place = answer.headers[ "Location" ]
+	host.send( "run.progress" , { "done": 0.2 , "text": "sending" } )
+	with open( path , "rb" ) as file:
+		request = urllib.request.Request( place , data=file , method="PUT" , headers={ "Content-Type": PPTX , "Content-Length": str( size ) } )
+		with ask( request ) as answer:
+			found = json.load( answer )
+	link = found.get( "webViewLink" )
+	if not isinstance( link , str ) or not link.startswith( "https://docs.google.com/" ):
+		link = f"https://docs.google.com/presentation/d/{found[ 'id' ]}/edit"
+	google = { "link": link , "of": made[ "file" ] }
+	host.send( "docs.set" , { "collection": "videos" , "id": doc , "fields": { "google": google } } )
+	return google
+
+
+def main():
+	call = json.load( sys.stdin )
+	given = call[ "input" ]
+	scratch = "/scratch" if os.path.isdir( "/scratch" ) else None
+	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
+		try:
+			answer = { "result": send( Host( call[ "context" ] ) , given[ "video" ] , folder ) if "video" in given else {} }
+		except Failure as failure:
+			answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

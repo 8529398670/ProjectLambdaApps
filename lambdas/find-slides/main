@@ -17,6 +17,7 @@ import numpy as np
 
 import crop
 import slides
+import tell
 import video
 from host import Failure , Host
 from runs import Claim
@@ -163,7 +164,8 @@ def suggest( run , path ):
 	return crop.find( pictures , run.fine , run.count )[ 0 ]
 
 
-def find( host , job , doc , folder , run=None ):
+def find( host , job , given , folder ):
+	doc , run = given[ "video" ] , given.get( "run" )
 	about = host.send( "docs.get" , { "collection": "videos" , "id": doc } )[ "data" ]
 	if run is not None and not isinstance( run , str ):
 		raise Failure( 400 , "bad_run" , "The run has to be named by a text." )
@@ -171,10 +173,16 @@ def find( host , job , doc , folder , run=None ):
 	claim = Claim( host , doc , "find" , run )
 	claim.start( about if isinstance( about , dict ) else {} )
 	try:
-		return search( host , job , doc , folder , about , claim )
-	except BaseException:
+		found = search( host , job , doc , folder , about , claim )
+	except Cancelled:
 		claim.release()
 		raise
+	except BaseException:
+		claim.release()
+		tell.send( host , given , "failed" )
+		raise
+	tell.send( host , given , "ready" )
+	return found
 
 
 def search( host , job , doc , folder , about , claim ):
@@ -220,7 +228,7 @@ def main():
 	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
 		try:
 			if "video" in given:
-				answer = { "result": find( Host( context ) , context.get( "job" ) , given[ "video" ] , folder , given.get( "run" ) ) }
+				answer = { "result": find( Host( context ) , context.get( "job" ) , given , folder ) }
 			else:
 				answer = { "result": try_it( folder ) }
 		except Failure as failure:

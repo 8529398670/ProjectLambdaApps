@@ -149,7 +149,8 @@ test( "nothing changes during an export, and it is found again after a reload" ,
 });
 
 test( "an export is cancelled, and one with no slides does not start" , async ( { owner } ) => {
-	const { frame , id } = await openDeck( owner , 30 );
+	// So many that it still runs when the button is pressed.
+	const { frame , id } = await openDeck( owner , 90 );
 	await exportAs( frame , "pptx" );
 	await frame.locator( "#export-cancel" ).click();
 	await expect( frame.locator( "#export-state" ) ).toBeHidden( FOUND );

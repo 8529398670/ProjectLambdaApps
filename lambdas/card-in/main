@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Adds a card from what another service sends to a webhook: a JSON object or a form with title, text
+and link, of which one is enough. The address of the webhook can say where the card goes, with
+?board=<ID>&list=<ID>. Without that it goes to the first list of the first board."""
+
+import base64
+import hashlib
+import json
+import secrets
+import sys
+import time
+from urllib.parse import parse_qs
+
+from host import Failure , send
+
+FIRST = "main"
+LONGEST_TITLE = 1000
+LONGEST_NOTE = 100_000
+
+
+def read_form( text ):
+	return { name: values[ 0 ] for name , values in parse_qs( text ).items() }
+
+
+def read_body( given ):
+	"""Gives the fields that were sent."""
+	text = base64.b64decode( given[ "body" ] ).decode( errors="replace" )
+	kind = given[ "headers" ].get( "content-type" , "" ).split( ";" )[ 0 ].strip().lower()
+	if kind == "application/x-www-form-urlencoded":
+		return read_form( text )
+	try:
+		found = json.loads( text )
+	except ValueError:
+		found = None
+	if not isinstance( found , dict ):
+		raise Failure( "bad_input" , "Send a JSON object or a form with title, text or link." , 400 )
+	return found
+
+
+def text_of( sent , name ):
+	value = sent.get( name )
+	return str( value ).strip() if isinstance( value , ( str , int , float ) ) and not isinstance( value , bool ) else ""
+
+
+def run( given , context ):
+	sent , where = read_body( given ) , read_form( given.get( "query" ) or "" )
+	title , text , link = ( text_of( sent , name ) for name in ( "title" , "text" , "link" ) )
+	if not title:
+		# The first line says what it is about.
+		title , _ , text = text.partition( "\n" )
+	title = " ".join( ( title or link ).split() )[ :LONGEST_TITLE ]
+	if not title:
+		raise Failure( "bad_input" , "There is no title, text or link." , 400 )
+	note = "\n\n".join( part for part in ( text.strip()[ :LONGEST_NOTE ] , link if link != title else "" ) if part )
+	card = {
+		"title": title ,
+		"note": note ,
+		"list": where.get( "list" ) or "todo" ,
+		# It can read no other card. The time is larger than what they have.
+		"order": time.time_ns() // 1_000_000 ,
+		"done": False ,
+	}
+	if where.get( "board" , FIRST ) != FIRST:
+		card[ "board" ] = where[ "board" ]
+	# The same one sent twice is one card.
+	name = given[ "headers" ].get( "webhook-id" ) or text_of( sent , "id" )
+	card_id = hashlib.sha256( f"card-in {name}".encode() ).hexdigest()[ :24 ] if name else secrets.token_hex( 12 )
+	try:
+		send( context , "docs.create" , { "collection": "cards" , "id": card_id , "data": card } )
+	except Failure as failure:
+		if failure.code != "id_taken":
+			raise
+	return { "status": 200 }
+
+
+def main():
+	got = json.load( sys.stdin )
+	try:
+		answer = { "result": run( got[ "input" ] , got[ "context" ] ) }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

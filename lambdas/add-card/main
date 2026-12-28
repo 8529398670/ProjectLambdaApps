@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Adds a card to a board, and makes the reminder if it has a day."""
+
+import datetime
+import json
+import secrets
+import sys
+import time
+
+from host import Failure , send
+
+# The board of the cards that name none.
+FIRST = "main"
+MORNING = "09:00"
+SAYS = "A card is due"
+
+
+def read_board( context , board ):
+	"""Gives what the doc of a board holds, or nothing if only devices can read it."""
+	try:
+		return send( context , "docs.get" , { "collection": "boards" , "id": board } )[ "data" ]
+	except Failure as failure:
+		if failure.code == "no_key" or ( failure.code == "not_found" and board == FIRST ):
+			return {}
+		if failure.code == "not_found":
+			raise Failure( "bad_input" , "There is no such board." , 400 , { "field": "board" } ) from None
+		raise
+
+
+def check_day( given ):
+	if "due" not in given:
+		if "time" in given:
+			raise Failure( "bad_input" , "time needs due." , 400 , { "field": "time" } )
+		return
+	try:
+		datetime.date.fromisoformat( given[ "due" ] )
+	except ValueError:
+		raise Failure( "bad_input" , "There is no such day." , 400 , { "field": "due" } ) from None
+
+
+def remind( context , card , at , name ):
+	"""Makes the reminder, and says whether there is one."""
+	schedule = {
+		"name": f"card:{card}" ,
+		"label": SAYS ,
+		"lambda": "lambdas/remind" ,
+		"at": at ,
+		"collections": { "cards": "read" } ,
+		"input": { "card": card , "at": at , "says": SAYS } | ( { "name": name } if name else {} ) ,
+	}
+	try:
+		send( context , "schedules.save" , schedule )
+	except Failure as failure:
+		if failure.code == "bad_input" and ( failure.error.get( "details" ) or {} ).get( "field" ) == "at":
+			# That time is over.
+			return False
+		raise
+	return True
+
+
+def run( given , context ):
+	check_day( given )
+	title = " ".join( given[ "title" ].split() )
+	if not title:
+		raise Failure( "bad_input" , "title must not be empty." , 400 , { "field": "title" } )
+	board , wanted = given.get( "board" , FIRST ) , given.get( "list" , "todo" )
+	about = read_board( context , board )
+	lists = about.get( "lists" )
+	if isinstance( lists , dict ) and lists and wanted not in lists:
+		raise Failure( "bad_input" , "The board has no such list." , 400 , { "field": "list" , "lists": list( lists ) } )
+	card = {
+		"title": title ,
+		"note": given.get( "note" , "" ) ,
+		"list": wanted ,
+		# The cards that are there cannot always be read. The time is larger than what they have.
+		"order": time.time_ns() // 1_000_000 ,
+		"done": False ,
+	}
+	if board != FIRST:
+		card[ "board" ] = board
+	if "due" in given:
+		card |= { "due": given[ "due" ] , "due_by": context[ "caller" ][ "id" ] }
+	if "time" in given:
+		card[ "due_time" ] = given[ "time" ]
+	made = { "collection": "cards" , "id": secrets.token_hex( 12 ) , "data": card }
+	# Without it the page puts the card into the group later.
+	if about.get( "group" ):
+		made[ "group" ] = about[ "group" ]
+	send( context , "docs.create" , made )
+	reminder = False
+	if "due" in given:
+		name = title if about.get( "names_in_reminders" ) is True else None
+		at = f"{given[ 'due' ]}T{given.get( 'time' , MORNING )}"
+		reminder = remind( context , made[ "id" ] , at , name )
+	return { "id": made[ "id" ] , "reminder": reminder }
+
+
+def main():
+	got = json.load( sys.stdin )
+	try:
+		answer = { "result": run( got[ "input" ] , got[ "context" ] ) }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

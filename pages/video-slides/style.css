@@ -52,6 +52,44 @@ main p {
 	text-align: center;
 }
 
+#link {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: center;
+	gap: 0.5rem;
+	width: 100%;
+	max-width: 40rem;
+	text-align: start;
+}
+
+#link host-field {
+	flex: 1 1 16rem;
+	min-width: 0;
+}
+
+#video-site {
+	align-self: stretch;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.5rem;
+	padding: 1rem;
+}
+
+#video-site a {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+#outside-state {
+	align-self: stretch;
+}
+
+#outside-failed {
+	color: inherit;
+}
+
 #drop.is-over {
 	border-color: var(--host-link);
 	background: var(--host-surface);
@@ -297,6 +335,16 @@ progress {
 
 /* What a finger presses is 44 pixels in each direction. */
 @media (pointer: coarse) {
+	:is(#video-files, #video-site) a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+
+	:is(#video-files, #video-site) a[hidden] {
+		display: none;
+	}
+
 	:is(#slide, #crop) .buttons .btn {
 		min-width: 44px;
 	}

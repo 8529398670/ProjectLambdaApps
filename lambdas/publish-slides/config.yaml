@@ -1,0 +1,15 @@
+description: Makes a page of the slides of a video that everybody with its address can read, or takes it down.
+collections:
+  videos: write
+jobs_only: true
+memory: 512MB
+scratch: 1GB
+max_run: 15m
+input:
+  type: object
+  properties:
+    video: {type: string, minLength: 1, maxLength: 128, description: "The ID of the doc in the collection videos"}
+    front: {type: boolean, description: "Whether it is the first page of the site too"}
+    down: {type: boolean, description: "Takes the page down instead"}
+    texts: {type: object, description: "What the page says around the slides"}
+health: {}

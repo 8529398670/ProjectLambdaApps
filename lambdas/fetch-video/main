@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Fetches a video, from its own address or from that of a page that shows it, and gives the host its
+file. It reaches every public site, so the host tells it nothing else."""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+import yt_dlp
+
+from host import Failure , Host
+
+# What is read on slides needs no more lines than this.
+TALLEST = 1080
+# Some of the disk stays free, for putting the pieces together.
+ROOM = 0.45
+COLORS = re.compile( r"\x1b\[[0-9;]*m" )
+NOT_NAME = re.compile( "[\x00-\x1f\\\\/:*?\"<>|\u202a-\u202e\u2066-\u2069]" )
+LONGEST_NAME = 150
+
+# What yt-dlp says when a page wants to know who asks.
+SIGN_IN = ( "sign in" , "cookies" , "age-restricted" , "members-only" , "not a bot" , "login required" , "private video" )
+# And when there was no way to the site, or the answer ended too soon.
+AWAY = ( "timed out" , "connection" , "unable to download" , "name or service" , "resolve" , "reset" , "incomplete" , "bytes read" , "tunnel" , "http error" , "ssl" )
+
+
+def check( address ):
+	text = address.strip()
+	if "://" not in text:
+		text = f"https://{text}"
+	try:
+		parts = urlsplit( text )
+		is_good = parts.scheme in ( "http" , "https" ) and parts.hostname and not parts.username and not parts.password
+	except ValueError:
+		is_good = False
+	if not is_good:
+		raise Failure( 400 , "bad_address" , "That is not the address of a video or a page." )
+	return text
+
+
+def failure_of( error ):
+	"""Says what went wrong in words for the person. What yt-dlp says goes to the log."""
+	said = COLORS.sub( "" , str( error ) )
+	print( said[ :500 ] , file=sys.stderr )
+	said = said.lower()
+	if any( one in said for one in SIGN_IN ):
+		return Failure( 400 , "needs_sign_in" , "The site shows this video only to people who are signed in there." )
+	if "larger than max-filesize" in said or "no space" in said:
+		return Failure( 400 , "too_large" , "The video is too large." )
+	if "unsupported url" in said or "no video" in said or "no media" in said or "requested format" in said:
+		return Failure( 400 , "no_video" , "There is no video at this address." )
+	if any( one in said for one in AWAY ):
+		return Failure( 400 , "not_reached" , "The video did not come through. Look at the address, or try again later." )
+	return Failure( 400 , "no_video" , "There is no video at this address." )
+
+
+def options_of( folder , most , on_part ):
+	# Slides need pictures and no sound. H.264 is the quickest to look through.
+	lines = f"[height<={TALLEST}]"
+	best = f"bv{lines}[vcodec^=avc1]/bv{lines}/b{lines}/bv/b/bv*"
+	return {
+		"quiet": True , "no_warnings": True , "noprogress": True , "cachedir": False ,
+		"js_runtimes": { "node": {} } ,
+		"format": best , "noplaylist": True , "playlist_items": "1" ,
+		"paths": { "home": folder , "temp": folder } , "outtmpl": { "default": "video.%(ext)s" } ,
+		"max_filesize": most , "socket_timeout": 30 , "retries": 3 , "fragment_retries": 3 ,
+		# A piece that is missing would leave a hole in the lecture.
+		"skip_unavailable_fragments": False , "hls_prefer_native": True ,
+		"progress_hooks": [ on_part ] ,
+	}
+
+
+def fetch( host , address , folder ):
+	address = check( address )
+	most , told = int( shutil.disk_usage( folder ).free * ROOM ) , 0.0
+
+	def on_part( status ):
+		nonlocal told
+		so_far = status.get( "downloaded_bytes" ) or 0
+		# Not every site says before how much there is.
+		if so_far > most:
+			raise Failure( 400 , "too_large" , "The video is too large." )
+		whole , now = status.get( "total_bytes" ) or status.get( "total_bytes_estimate" ) , time.monotonic()
+		if not whole or now - told < 1:
+			return
+		told = now
+		host.send( "run.progress" , { "done": round( min( 1 , so_far / whole ) , 3 ) , "text": "fetching" } )
+
+	try:
+		with yt_dlp.YoutubeDL( options_of( folder , most , on_part ) ) as loader:
+			found = loader.extract_info( address , download=True )
+	except Failure:
+		raise
+	except Exception as error:
+		raise failure_of( error ) from None
+	if found and found.get( "_type" ) == "playlist":
+		found = next( iter( found.get( "entries" ) or [] ) , None )
+	made = [ name for name in os.listdir( folder ) if name.startswith( "video." ) and not name.endswith( ( ".part" , ".ytdl" ) ) ]
+	if not found or not made:
+		# A file that says it is larger than allowed is only left out.
+		size = ( found or {} ).get( "filesize" ) or 0
+		raise Failure( 400 , "too_large" , "The video is too large." ) if size > most else Failure( 400 , "no_video" , "There is no video at this address." )
+	path = os.path.join( folder , max( made , key=lambda name: os.path.getsize( os.path.join( folder , name ) ) ) )
+	title = " ".join( NOT_NAME.sub( " " , str( found.get( "title" ) or "" ) ).split() )[ :LONGEST_NAME ].strip( ". " )
+	ending = os.path.splitext( path )[ 1 ].lstrip( "." ).lower()
+	kind = { "mkv": "video/x-matroska" , "mov": "video/quicktime" }.get( ending , f"video/{ending}" if ending.isalnum() else "video/mp4" )
+	file = host.write_file( path , { "name": f"{title or 'video'}.{ending}" , "type": kind } )
+	return { "file": file , "title": title }
+
+
+def main():
+	call = json.load( sys.stdin )
+	given , context = call[ "input" ] , call[ "context" ]
+	# On a machine for development there is no such disk.
+	scratch = "/scratch" if os.path.isdir( "/scratch" ) else None
+	with tempfile.TemporaryDirectory( dir=scratch ) as folder:
+		try:
+			if "address" in given:
+				answer = { "result": fetch( Host( context ) , given[ "address" ] , folder ) }
+			else:
+				# Whether everything is there that it needs.
+				yt_dlp.YoutubeDL( options_of( folder , 1 , lambda _: None ) ).close()
+				if not shutil.which( "ffmpeg" ):
+					raise Failure( 500 , "no_ffmpeg" , "ffmpeg is missing." )
+				answer = { "result": {} }
+		except Failure as failure:
+			answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

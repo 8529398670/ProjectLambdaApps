@@ -273,6 +273,35 @@ body {
 	text-decoration: line-through;
 }
 
+.face-due {
+	flex: 1 0 100%;
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	padding: 0 0.75rem 0.5rem 2.75rem;
+	margin-top: -0.35rem;
+	color: var(--host-muted);
+	font-size: 0.875rem;
+}
+
+/* An element with a layout of its own is not hidden by the attribute alone. */
+.face-due[hidden] {
+	display: none;
+}
+
+.face-due.is-late {
+	color: var(--host-danger);
+}
+
+/* The lines of a card wrap in this order: what it is, when it is due, and what went wrong. */
+.face-due {
+	order: 1;
+}
+
+.face .face-retry {
+	order: 2;
+}
+
 /* A card that was not saved says so, and can be sent again. */
 .face.is-lost {
 	border-style: dashed;
@@ -301,6 +330,34 @@ body {
 
 #panel-card .form-check {
 	margin: 1rem 0;
+}
+
+#panel-due-box {
+	margin: 1rem 0;
+}
+
+#panel-due-box legend {
+	margin-bottom: 0.25rem;
+	font-size: 1rem;
+	font-weight: 600;
+}
+
+.panel-due {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.5rem 0.75rem;
+}
+
+.panel-due host-field {
+	flex: 1 1 8rem;
+	margin: 0;
+}
+
+.panel-hint {
+	margin: 0.5rem 0;
+	color: var(--host-muted);
+	font-size: 0.875rem;
 }
 
 /* A phone shows one list at a time, with the edge of the next. */

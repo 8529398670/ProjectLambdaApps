@@ -1,0 +1,24 @@
+description: Adds a card to a board, at the end of a list. Use it for every new card, and always for one with a day, because it also makes the reminder. It gives the ID of the card, and whether there is a reminder. A day that is over gets none.
+collections:
+  boards: read
+  cards: write
+lambdas: [lambdas/remind]
+timeout: 30s
+input:
+  type: object
+  properties:
+    title: {type: string, minLength: 1, maxLength: 1000, description: "The text on the card, one line"}
+    note: {type: string, maxLength: 100000, description: "More about it, with line breaks if wanted"}
+    board: {type: string, minLength: 1, maxLength: 128, description: "The ID of the board, from the collection boards. Without it, the first board"}
+    list: {type: string, minLength: 1, maxLength: 128, description: "The ID of a list of the board. Without it, todo"}
+    due: {type: string, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", description: "The day it is due, such as 2027-03-01"}
+    time: {type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: "The time on that day on the clock of the person, such as 14:30. Without it, the reminder comes at 09:00. It needs due"}
+  required: [title]
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    id: {type: string}
+    reminder: {type: boolean}
+  required: [id, reminder]
+health: {title: Milk, due: "2027-03-01"}

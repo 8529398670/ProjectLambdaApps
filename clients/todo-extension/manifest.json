@@ -1,0 +1,36 @@
+{
+	"manifest_version": 3,
+	"name": "__MSG_name__",
+	"description": "__MSG_description__",
+	"version": "1.0",
+	"minimum_chrome_version": "125",
+	"default_locale": "en",
+	"key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt6LrAP8hqN8Y1z2N08g3O9FXJa0wMHe34EBdv1HDD3Cjx4SKaa40vWua92OrFLXDnib7+Q/bkmYlsbl4LjXlW4pkqfGHAqorAKtAG14UYT9tQ6B96HrOhqcX97IX5YEp9ceCad/VYKIQVAix6NkKApYpP5yUXtPH3LwBOTr4AY9EECRadZGsLUA5pkAmGl3t3O6dUcVH6gS74woVlbjx7by8LnkJDGu4Embdbz4yXrlzkBCYFhlgHZsLuvXyyf8vqlB5V0S6NRL2cLQtUf/9/mMRGM90knAwqdL2yRVh0cM4VNtQP9C+BYxwwe37YESV6k+0TI8yO7+4q9OVrm+8cwIDAQAB",
+	"permissions": [
+		"activeTab",
+		"storage"
+	],
+	"content_security_policy": {
+		"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+	},
+	"icons": {
+		"16": "icon-16.png",
+		"48": "icon-48.png",
+		"128": "icon-128.png"
+	},
+	"action": {
+		"default_popup": "add.html",
+		"default_title": "__MSG_name__"
+	},
+	"options_ui": {
+		"page": "connect.html",
+		"open_in_tab": true
+	},
+	"commands": {
+		"_execute_action": {
+			"suggested_key": {
+				"default": "Alt+Shift+T"
+			}
+		}
+	}
+}

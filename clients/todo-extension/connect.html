@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width">
+	<title>Todo</title>
+	<link rel="icon" href="icon-48.png">
+	<link rel="stylesheet" href="style.css">
+	<script type="module" src="connect.js"></script>
+</head>
+<body class="tab">
+	<h1 data-text="connect_heading"></h1>
+	<form id="where" hidden>
+		<label for="address" data-text="address"></label>
+		<input id="address" type="url" required autocomplete="off" spellcheck="false" aria-describedby="address-hint">
+		<p id="address-hint" class="hint" data-text="address_hint"></p>
+		<button id="start" data-text="connect"></button>
+	</form>
+	<div id="asking" hidden>
+		<p data-text="code"></p>
+		<p id="code" class="code"></p>
+		<button id="open" type="button" data-text="open"></button>
+		<p data-text="waiting"></p>
+	</div>
+	<p id="said" role="status"></p>
+	<div id="there" hidden>
+		<button id="forget" class="quiet" type="button" data-text="disconnect"></button>
+		<p class="hint" data-text="disconnect_hint"></p>
+	</div>
+</body>
+</html>

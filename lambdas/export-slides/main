@@ -60,6 +60,10 @@ class Run:
 		self.told = now
 		self.claim.tell( done , text )
 		self.host.send( "run.progress" , { "done": round( done , 3 ) , "text": text } )
+		self.look()
+
+	def look( self ):
+		"""Ends it if somebody cancelled it."""
 		if self.host.send( "run.cancelled" , {} )[ "cancelled" ]:
 			raise Cancelled
 
@@ -212,8 +216,10 @@ def make( host , claim , given , data , folder ):
 	field = f"/exports/{kind}" if isinstance( data.get( "exports" ) , dict ) or "exports" not in data else "exports"
 	value = entry if field != "exports" else entries | { kind: entry }
 	try:
+		# It is over once the doc names the file, so this is the last moment.
+		run.look()
 		claim.finish( [ { "verb": "docs.set" , "input": { "collection": "videos" , "id": doc , "fields": { field: value } } } ] )
-	except Failure:
+	except ( Failure , Cancelled ):
 		drop( host , file )
 		raise
 	# Only now that the doc names the new file, the old one belongs to nothing.

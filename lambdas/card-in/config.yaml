@@ -1,0 +1,13 @@
+description: Adds a card from what another service sends to a webhook. It is not for calling.
+collections:
+  cards: write
+input:
+  type: object
+  properties:
+    method: {type: string}
+    headers: {type: object}
+    query: {type: string, description: "board=<ID> picks the board"}
+    body: {type: string, description: "What was sent, in base64: title, and note or link if there is one"}
+  required: [headers, body]
+timeout: 30s
+health: {method: POST, headers: {content-type: application/json}, query: "", body: eyJ0aXRsZSI6ICJNaWxrIn0=}

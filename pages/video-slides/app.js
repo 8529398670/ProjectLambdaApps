@@ -6,15 +6,21 @@ import { cropOf , cut , shapeOf , showPart , stageOf } from "./crop.js";
 const byId = ( id ) => document.getElementById( id );
 const FIND = "lambdas/find-slides";
 const EXPORT = "lambdas/export-slides";
+const FROM_LINK = "lambdas/from-link";
+const GOOGLE = "lambdas/to-google";
+const PUBLISH = "lambdas/publish-slides";
 const KINDS = [ "pdf" , "pptx" ];
 const page = byId( "page" );
 const message = byId( "message" );
 
 // Any page or lambda can write a doc, so a field can be missing or have another type.
-const titleOf = ( video ) => String( video.data.title ?? "" ).trim() || host.text( "list.untitled" );
+const linkOf = ( video ) => typeof video.data.link === "string" ? video.data.link : "";
+const titleOf = ( video ) => String( video.data.title ?? "" ).trim() || linkOf( video ) || host.text( "list.untitled" );
 const fileOf = ( video ) => typeof video.data.file === "string" ? video.data.file : "";
 const slidesOf = ( video ) => Array.isArray( video.data.slides ) ? video.data.slides.filter( ( slide ) => typeof slide?.file === "string" ) : null;
 const leftOutOf = ( video ) => new Set( Array.isArray( video.data.left_out ) ? video.data.left_out : [] );
+// An address from a doc is only a link if it is one of the web.
+const webOf = ( address ) => typeof address === "string" && /^https?:\/\//.test( address ) ? address : "";
 const exportOf = ( video , kind ) => typeof video.data.exports?.[ kind ]?.file === "string" ? video.data.exports[ kind ] : null;
 
 // Who may change a video: somebody who has it alone, or with the right to change. A video that was
@@ -102,24 +108,25 @@ const percentOf = ( job ) => Math.floor( job.done * 100 );
 // somebody who may change the video.
 function stateOf( video ) {
 	if ( uploads.has( video.id ) ) return { text: host.text( "state.uploading" ) , percent: uploads.get( video.id ).percent };
-	if ( !fileOf( video ) ) return { text: host.text( "state.stopped" ) , canChoose: canChange( video ) };
 	const job = finds.get( video.id );
+	const isAway = !fileOf( video );
+	if ( isAway && !linkOf( video ) ) return { text: host.text( "state.stopped" ) , canChoose: canChange( video ) };
 	if ( job?.state === "waiting" ) return { text: host.text( "state.waiting" ) , percent: 0 };
 	if ( job?.state === "running" ) return { text: host.text( `state.${job.text}` ) || host.text( "state.looking" ) , percent: percentOf( job ) };
 	// A search of this page that failed has nothing to wait for, whatever the doc still says.
 	const found = job?.error ? null : runOf( video , "find" );
 	if ( !slidesOf( video ) && isLive( found ) ) return { text: host.text( `state.${found.text}` ) || host.text( "state.looking" ) , percent: Math.floor( ( Number( found.done ) || 0 ) * 100 ) };
 	if ( slidesOf( video ) ) return { text: countOf( video ) };
-	if ( job?.error ) return { text: host.text( "state.failed" ) , failed: job.error , canFind: canChange( video ) };
-	return { text: host.text( "state.ready" ) , canFind: canChange( video ) };
+	if ( job?.error ) return { text: host.text( isAway ? "state.not_fetched" : "state.failed" ) , failed: job.error , canFind: canChange( video ) };
+	return { text: host.text( isAway ? "state.not_there" : "state.ready" ) , canFind: canChange( video ) };
 }
 
 const isOver = ( { state } ) => ![ "waiting" , "running" ].includes( state );
 
-async function newestJob( id , lambda ) {
+async function newestJob( id , ...lambdas ) {
 	const { items } = await host.jobs( { doc: { collection: "videos" , id } , limit: 20 } );
 	// The host puts the name of the repo in front.
-	return items.find( ( job ) => `/${job.lambda}`.endsWith( `/${lambda}` ) );
+	return items.find( ( job ) => lambdas.some( ( lambda ) => `/${job.lambda}`.endsWith( `/${lambda}` ) ) );
 }
 
 // follow keeps `all` up to date with a job until its end, and gives its result, or null if someone
@@ -141,7 +148,7 @@ async function follow( all , id , job , draw ) {
 		all.delete( id );
 		return result;
 	} catch ( error ) {
-		all.set( id , { state: "failed" , error: error.message } );
+		all.set( id , { state: "failed" , error: error.message , code: error.code } );
 		return null;
 	}
 }
@@ -151,7 +158,7 @@ async function watchFind( id ) {
 	if ( watched.has( id ) ) return;
 	watched.add( id );
 	try {
-		const last = await newestJob( id , FIND );
+		const last = await newestJob( id , FIND , FROM_LINK );
 		if ( !last || known.get( id ) === last.id ) return;
 		await follow( finds , id , last , drawState );
 		known.set( id , last.id );
@@ -215,7 +222,16 @@ async function giveBackOwn( id , kind , run ) {
 	}
 }
 
+// tellOf is what the notification at the end says. The name of the video is in it only if the person
+// allowed that, because the host reads every notification.
+function tellOf( { data } ) {
+	const isNamed = data.named === true;
+	return { ready: host.text( "notice.ready" ) , failed: host.text( "notice.failed" ) , named: isNamed , ...isNamed && data.title ? { name: String( data.title ) } : {} };
+}
+
+// find looks for the slides of a video, and fetches it before if it is only a link so far.
 async function find( id ) {
+	let lambda = FIND;
 	const over = finds.get( id )?.error ? ownRuns.get( id ) : null;
 	finds.delete( id );
 	try {
@@ -223,7 +239,10 @@ async function find( id ) {
 			const taken = await takeRun( id , "find" , over );
 			if ( taken === null ) return null;
 			try {
-				await host.start( FIND , { video: id , run: taken } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+				const { items: [ video ] } = await host.docs.get( "videos" , [ id ] );
+				const address = video && !fileOf( video ) ? linkOf( video ) : "";
+				if ( address ) lambda = FROM_LINK;
+				await host.start( lambda , { video: id , run: taken , docs: true , tell: tellOf( video ) , ...address && { address } } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
 			} catch ( error ) {
 				await giveBack( id , "find" , taken );
 				throw error;
@@ -241,7 +260,7 @@ async function find( id ) {
 			tell( "message.needs_connection" );
 			return show();
 		}
-		logRefusal( FIND , error );
+		logRefusal( lambda , error );
 		tellAgain( "message.not_started" , () => find( id ) );
 		return;
 	}
@@ -285,7 +304,7 @@ async function add( files ) {
 			continue;
 		}
 		try {
-			const { id } = await host.docs.create( "videos" , { title: file.name.replace( /\.[^.]+$/ , "" ) , added_at: new Date().toISOString() } );
+			const { id } = await host.docs.create( "videos" , { title: file.name.replace( /\.[^.]+$/ , "" ) , added_at: new Date().toISOString() , named: byId( "named-pick" ).checked } );
 			upload( id , file );
 		} catch {
 			tell( "message.not_uploaded" );
@@ -293,6 +312,31 @@ async function add( files ) {
 	}
 	await show();
 }
+
+// addLink makes a video of an address. The job fetches it, so the page can be closed right after.
+async function addLink( text ) {
+	const address = /^[a-z][a-z0-9+.-]*:\/\//i.test( text ) ? text : `https://${text}`;
+	const { protocol , hostname , username } = URL.parse( address ) ?? {};
+	if ( ![ "http:" , "https:" ].includes( protocol ) || !hostname.includes( "." ) || username ) return tell( "message.no_address" );
+	if ( !host.isOnline ) return tell( "message.needs_connection" );
+	message.close();
+	let made;
+	try {
+		made = await host.docs.create( "videos" , { title: "" , link: address , added_at: new Date().toISOString() , named: byId( "named-pick" ).checked } );
+	} catch {
+		return tellAgain( "message.not_started" , () => addLink( text ) );
+	}
+	byId( "link-address" ).value = "";
+	await show();
+	await find( made.id );
+}
+
+byId( "link" ).addEventListener( "submit" , ( event ) => {
+	event.preventDefault();
+	const text = byId( "link-address" ).value.trim();
+	if ( text ) addLink( text );
+	else byId( "link-address" ).focus();
+});
 
 // Views
 
@@ -359,8 +403,11 @@ async function show() {
 	else if ( isCropping ) drawCrop();
 	else drawVideo();
 	if ( before.view !== null && before.view !== view ) focusAfter( before );
-	for ( const video of videos.values() ) if ( fileOf( video ) && !slidesOf( video ) && !finds.get( video.id )?.error ) watchFind( video.id );
-	if ( slides.length > 0 ) watchExport( id );
+	for ( const video of videos.values() ) if ( ( fileOf( video ) || linkOf( video ) ) && !slidesOf( video ) && !finds.get( video.id )?.error ) watchFind( video.id );
+	if ( slides.length > 0 ) {
+		watchExport( id );
+		watchOutside( id );
+	}
 	watchBeats();
 }
 
@@ -422,14 +469,20 @@ function drawState( id ) {
 	byId( "video-failed" ).textContent = failed ?? "";
 	byId( "video-choose" ).hidden = !canChoose;
 	byId( "video-find" ).hidden = !canFind;
+	byId( "video-find" ).textContent = host.text( fileOf( video ) ? "video.find" : "video.fetch" );
 }
 
 // The list
 
 const rows = new Map();
 
+// Whether the names are allowed is as in the newest video, until the person says something else.
+let isNamedSet = false;
+byId( "named-pick" ).addEventListener( "change" , () => { isNamedSet = true; } );
+
 function drawList() {
 	const all = [ ...videos.values() ].sort( ( a , b ) => addedAt( b ) - addedAt( a ) );
+	if ( !isNamedSet ) byId( "named-pick" ).checked = all.find( ( video ) => !video.list )?.data.named === true;
 	for ( const id of rows.keys() ) if ( !videos.has( id ) ) rows.delete( id );
 	for ( const { id } of all ) {
 		if ( rows.has( id ) ) continue;
@@ -569,8 +622,11 @@ function drawVideo() {
 	}
 	byId( "video-hint" ).hidden = slides.length === 0;
 	for ( const name of [ "video-export" , "video-crop" ] ) byId( name ).hidden = slides.length === 0 || !mayChange;
+	byId( "video-publish" ).hidden = slides.length === 0 || !mayChange;
 	drawPicks();
 	drawFiles();
+	drawSite();
+	drawOutside( open );
 	drawExport( open );
 	drawState( open );
 	noticeExports( video );
@@ -700,7 +756,7 @@ function drawFiles() {
 	const video = videos.get( open );
 	const all = KINDS.map( ( kind ) => ( { kind , made: exportOf( video , kind ) } ) ).filter( ( { made } ) => made );
 	byId( "video-files" ).hidden = all.length === 0;
-	const now = JSON.stringify( [ open , all ] );
+	const now = JSON.stringify( [ open , all , video.data.google , hasGoogle , canChange( video ) ] );
 	if ( now === filesShown ) return;
 	filesShown = now;
 	const format = new Intl.DateTimeFormat( undefined , { dateStyle: "medium" , timeStyle: "short" , timeZone: host.me.time_zone } );
@@ -709,8 +765,17 @@ function drawFiles() {
 		const at = new Date( made.made_at );
 		const time = Number.isNaN( at.getTime() ) ? "?" : format.format( at );
 		row.querySelector( ".file-about" ).textContent = host.text( "export.file" , { kind: nameOf( kind ) , pages: Number( made.pages ) || "?" , time } );
-		row.querySelector( "button" ).setAttribute( "aria-label" , host.text( "export.save_kind" , { kind: nameOf( kind ) } ) );
-		row.querySelector( "button" ).addEventListener( "click" , () => saveExport( video , kind ) );
+		row.querySelector( ".file-save" ).setAttribute( "aria-label" , host.text( "export.save_kind" , { kind: nameOf( kind ) } ) );
+		row.querySelector( ".file-save" ).addEventListener( "click" , () => saveExport( video , kind ) );
+		if ( kind === "pptx" ) {
+			const { google } = video.data;
+			const link = google?.of === made.file ? webOf( google.link ) : "";
+			const [ opens , sends ] = [ row.querySelector( ".file-google" ) , row.querySelector( ".file-send" ) ];
+			opens.hidden = !link;
+			if ( link ) opens.href = link;
+			sends.hidden = Boolean( link ) || !hasGoogle || !canChange( video );
+			sends.addEventListener( "click" , askGoogle );
+		}
 		return row;
 	}));
 }
@@ -810,6 +875,122 @@ byId( "export-cancel" ).addEventListener( "click" , () => {
 	if ( job?.id ) host.cancel( job.id ).catch( () => {} );
 	else if ( job ) job.isUnwanted = true;
 });
+
+// Google Slides and the public site
+
+// The job of each video that sends something out, by its ID, as in `exports`. Its lambda is in it too.
+const outside = new Map();
+// Whether the owner has set Google up here.
+let hasGoogle = false;
+
+function drawOutside( id ) {
+	if ( id !== open ) return;
+	const job = outside.get( id );
+	const isOn = Boolean( job ) && !job.error;
+	byId( "outside-state" ).hidden = !isOn;
+	byId( "outside-failed" ).hidden = !job?.error;
+	byId( "outside-failed" ).textContent = job?.code === "not_a_publisher" ? host.text( "site.not_set_up" ) : job?.error ?? "";
+	for ( const button of [ byId( "video-publish" ) , byId( "site-down" ) , ...document.querySelectorAll( ".file-send" ) ] ) button.disabled = isOn;
+	if ( !isOn ) return;
+	const said = host.text( job.says ?? "site.publishing" );
+	if ( byId( "outside-text" ).textContent !== said ) byId( "outside-text" ).textContent = said;
+	byId( "outside-progress" ).value = percentOf( job );
+	byId( "outside-progress" ).setAttribute( "aria-label" , said );
+}
+
+function drawSite() {
+	const video = videos.get( open );
+	const address = webOf( video.data.site?.address );
+	byId( "video-site" ).hidden = !address;
+	byId( "site-down" ).hidden = !canChange( video );
+	if ( !address ) return;
+	const front = webOf( video.data.site.front_address );
+	byId( "site-address" ).href = byId( "site-address" ).textContent = address;
+	byId( "site-front" ).hidden = !front;
+	if ( front ) byId( "site-front" ).href = byId( "site-front" ).textContent = front;
+}
+
+// sendOut starts a job that sends something out of the host, and says what became of it.
+async function sendOut( id , lambda , input , says , ready ) {
+	if ( outside.has( id ) && !outside.get( id ).error ) return;
+	if ( !host.isOnline ) return tell( "message.needs_connection" );
+	message.close();
+	outside.set( id , { state: "waiting" , done: 0 , says } );
+	drawOutside( id );
+	await queue;
+	let job;
+	try {
+		job = await host.start( lambda , { video: id , ...input } , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+	} catch ( error ) {
+		logRefusal( lambda , error );
+		outside.delete( id );
+		drawOutside( id );
+		// The person said no to the question of the host.
+		if ( error.code === "not_allowed" ) return;
+		if ( error.code === "not_a_publisher" ) tell( "site.not_set_up" );
+		else tellAgain( "message.not_sent" , () => sendOut( id , lambda , input , says , ready ) );
+		return;
+	}
+	await followOutside( id , { id: job , state: "waiting" } , says , ready );
+}
+
+async function followOutside( id , job , says , ready ) {
+	const draw = () => {
+		if ( outside.has( id ) ) outside.get( id ).says = says;
+		drawOutside( id );
+	};
+	await follow( outside , id , job , draw );
+	const isDone = !outside.get( id )?.error;
+	drawOutside( id );
+	await readAgain( id );
+	if ( isDone ) tell( ready );
+}
+
+// watchOutside finds such a job again that began before this page.
+async function watchOutside( id ) {
+	const key = `outside ${id}`;
+	if ( outside.has( id ) || watched.has( key ) ) return;
+	watched.add( key );
+	try {
+		const last = await newestJob( id , GOOGLE , PUBLISH );
+		if ( !last || isOver( last ) || outside.has( id ) ) return;
+		const isGoogle = last.lambda.endsWith( GOOGLE );
+		await followOutside( id , last , isGoogle ? "google.sending" : "site.publishing" , isGoogle ? "google.ready" : "site.ready" );
+	} catch {
+		// It is only not shown.
+	} finally {
+		watched.delete( key );
+	}
+}
+
+async function askGoogle() {
+	const id = open;
+	if ( !host.isOnline ) return tell( "message.needs_connection" );
+	if ( !await byId( "google" ).show() ) return;
+	try {
+		// If it is not connected, the host asks in place of this page, and loads it again after that.
+		if ( !await host.services.connect( "google" ) ) return tell( "google.connect" );
+	} catch {
+		return tell( "google.connect" );
+	}
+	await sendOut( id , GOOGLE , {} , "google.sending" , "google.ready" );
+}
+
+async function askPublish() {
+	const video = videos.get( open );
+	if ( !host.isOnline ) return tell( "message.needs_connection" );
+	const leftOut = leftOutOf( video );
+	if ( slidesOf( video ).every( ( { file } ) => leftOut.has( file ) ) ) return tell( "message.no_slides" );
+	byId( "publish-count" ).textContent = countOf( video );
+	byId( "publish-front" ).checked = Boolean( video.data.site?.front );
+	if ( !await byId( "publish" ).show() || open !== video.id ) return;
+	const texts = Object.fromEntries( [ "slide" , "before" , "after" , "keys" ].map( ( name ) => [ name , host.text( `site.${name}` , { number: "{number}" , count: "{count}" } ) ] ) );
+	texts.language = document.documentElement.lang || "en";
+	await sendOut( video.id , PUBLISH , { front: byId( "publish-front" ).checked , texts } , "site.publishing" , "site.ready" );
+}
+
+byId( "video-publish" ).addEventListener( "click" , askPublish );
+byId( "site-down" ).addEventListener( "click" , () => sendOut( open , PUBLISH , { down: true } , "site.taking_down" , "site.is_down" ) );
 
 byId( "video-back" ).addEventListener( "click" , () => go( "/" , { back: true } ) );
 byId( "video-choose" ).addEventListener( "click" , () => choose( open ) );
@@ -962,6 +1143,12 @@ host.onChange( show );
 document.addEventListener( "visibilitychange" , () => { if ( document.hidden ) stage.finish(); else show(); } );
 addEventListener( "pagehide" , () => stage.finish() );
 await show();
+
+// A visitor has no accounts, and without an answer the button is only not there.
+host.services.list().then( ( all ) => {
+	hasGoogle = all.some( ( one ) => one.service === "google" && one.is_known );
+	if ( open && videos.has( open ) && !byId( "video" ).hidden ) drawFiles();
+}).catch( () => {} );
 
 const SHORTCUTS = [
 	{ id: "add" , keys: "n" , run: () => { if ( !open ) choose( null ); } },

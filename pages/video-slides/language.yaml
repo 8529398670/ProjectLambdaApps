@@ -8,6 +8,7 @@ list:
   shared: Shared
 state:
   uploading: Uploading
+  fetching: Fetching the video
   waiting: Waiting for its turn
   loading: Getting the video
   looking: Looking for slides
@@ -15,6 +16,8 @@ state:
   stopped: The upload has stopped
   ready: Not looked through yet
   failed: The slides were not found
+  not_fetched: The video was not fetched
+  not_there: The video is not here yet
   slides: "Slides: {slides}"
   slides_of: "Slides: {slides} of {all}"
 video:
@@ -25,6 +28,7 @@ video:
   choose: Choose the video again
   choose_hint: Choose the same file again, and the upload goes on where it stopped.
   find: Look for slides
+  fetch: Fetch the video
   export: Export
   crop: Crop
   hint: Slides without a check mark are left out of what you export.
@@ -33,6 +37,39 @@ video:
   read_only: You can only look at this video. You can save its slides and files.
   slide: "Slide {number}, at {time}"
   pick: "Use slide {number}, at {time}"
+link:
+  address: Or the address of a video, or of a page that shows it
+  start: Fetch it
+notice:
+  ready: The slides of a video are ready
+  failed: The slides of a video were not found
+  named: Notifications say what the video is called
+  named_hint: The host can read the name then, and so can the service that brings the notification.
+google:
+  heading: Send to Google Slides
+  about: The PowerPoint file goes to your own Google Drive, and Google makes slides of it. Google can read them from then on.
+  start: Send
+  send: To Google Slides
+  open: Open in Google Slides
+  sending: Sending to Google Slides
+  ready: The slides are in your Google Drive.
+  connect: Connect your Google account first. Then send the file again.
+site:
+  heading: Publish the slides
+  publish: Publish
+  about: Everybody who has the address can see them, without an account. Nobody can guess the address, and search engines leave it out.
+  front: Also show them on the first page of the site, which everybody can find
+  there: "Everybody with this address can see the slides:"
+  publishing: Publishing the slides
+  ready: The slides are published.
+  down: Take down
+  taking_down: Taking the slides down
+  is_down: The slides are not public any more.
+  not_set_up: The owner of this host has not allowed a public address for this app yet.
+  slide: "Slide {number} of {count}"
+  before: The slide before
+  after: The next slide
+  keys: The arrow keys go from slide to slide.
 slide:
   back: All slides
   save: Save
@@ -79,6 +116,8 @@ message:
   not_read: The videos cannot be read right now.
   not_video: That is not a video.
   not_uploaded: The upload has stopped. Choose the same file again to go on.
+  no_address: That is not the address of a video or a page.
+  not_sent: That did not start.
   not_started: The search for slides did not start.
   deleted: Video deleted.
   not_deleted: The video was not deleted.

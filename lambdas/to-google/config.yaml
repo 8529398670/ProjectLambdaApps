@@ -1,0 +1,15 @@
+description: Puts a PowerPoint file of a video into the Google Drive of the person, as Google Slides.
+collections:
+  videos: write
+accounts:
+  google: [https://www.googleapis.com/auth/drive.file]
+allowed_hosts: [www.googleapis.com]
+jobs_only: true
+memory: 128MB
+scratch: 1GB
+max_run: 15m
+input:
+  type: object
+  properties:
+    video: {type: string, minLength: 1, maxLength: 128, description: "The ID of the doc in the collection videos"}
+health: {}

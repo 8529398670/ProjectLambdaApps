@@ -1,0 +1,16 @@
+description: Fetches a video into its doc, and finds its slides.
+collections:
+  videos: write
+lambdas: [lambdas/fetch-video, lambdas/find-slides]
+jobs_only: true
+memory: 128MB
+max_run: 2h
+input:
+  type: object
+  properties:
+    video: {type: string, minLength: 1, maxLength: 128, description: "The ID of the doc in the collection videos"}
+    address: {type: string, minLength: 1, maxLength: 2048, description: "Of the video, or of a page that shows it"}
+    tell: {type: object, description: "The texts of the notification at the end"}
+    docs: {type: boolean, description: "Whether the page gave the keys of the doc"}
+    run: {description: "What the page marks its own run with"}
+health: {}

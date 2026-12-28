@@ -129,7 +129,7 @@ class Export:
 			"files.list": self.list ,
 			"files.delete": self.delete ,
 			"run.progress": self.progress ,
-			"run.cancelled": lambda _: self.give( { "cancelled": cancel } ) ,
+			"run.cancelled": lambda _: self.give( { "cancelled": bool( self.written ) if cancel == "late" else cancel } ) ,
 		}
 		try:
 			self.answer , self.requests = lambdas.call(
@@ -651,6 +651,13 @@ class Files( Checks ):
 		export = run( "pdf" , cancel=True , existing={ "orphan": PDF } )
 		self.assertEqual( export.answer , { "result": { "pages": 0 } } )
 		self.assertEqual( ( export.written , [ one for one in export.events if one[ 0 ] == "set" ] ) , ( {} , [] ) )
+
+	def test_one_that_is_cancelled_once_its_file_is_written_deletes_that( self ):
+		old = { "file": "old" , "pages": 1 , "size": "picture" , "made_at": "2026-12-01T00:00:00Z" }
+		export = run( "pdf" , data=lecture( exports={ "pdf": old } ) , cancel="late" )
+		self.assertEqual( export.answer , { "result": { "pages": 0 } } )
+		self.assertEqual( ( len( export.written ) , export.deleted ) , ( 1 , list( export.written ) ) )
+		self.assertEqual( export.data[ "exports" ][ "pdf" ] , old )
 
 	def test_the_health_check_makes_both_files_without_the_host( self ):
 		answer , requests = lambdas.call( LAMBDA , {} )

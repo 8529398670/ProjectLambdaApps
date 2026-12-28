@@ -74,6 +74,17 @@ panel:
   copy: Copy what I typed
   copied: Copied.
   to_board: Show the board
+due:
+  heading: Due
+  day: Day
+  time: Time
+  remove: No day
+  hint: You get a reminder then, or at 9 in the morning if there is no time.
+  names: Reminders say what the card is called
+  names_hint: This is for all cards of this board. The host can read their names then, and so can the service that brings the reminder.
+  says: A card is due
+  is: "Due {day}"
+  was: "Was due {day}"
 message:
   deleted: Card deleted.
   undo: Undo
