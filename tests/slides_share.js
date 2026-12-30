@@ -1,12 +1,13 @@
 // What the tests of a video that people share have in common.
 import { answering } from "../../ProjectLambda/tests/browser/share.js";
-import { invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
+import { forgetNames , invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
 import { appFrameOf , dataOf , expect , exportAs , FOUND , message , openDeck , picks } from "./slides.js";
 
 export { answering };
 
 // meeting runs with the owner and somebody else, who has joined and has a browser of their own.
 export async function meeting( { owner , browser , host } , name , work , options = {} ) {
+	await forgetNames( owner );
 	const link = await invite( owner , host );
 	// The same as `another`, but the browser of the other one can have the size of a phone.
 	const context = await browser.newContext( options );

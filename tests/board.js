@@ -1,6 +1,6 @@
 // What the tests of the board share. The host that they run against, and most of what they do
 // with it, come from the host's own tests, in the folder beside this repo.
-import { expect , frameOf , invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
+import { expect , frameOf , forgetNames , invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
 import { answering , run } from "../../ProjectLambda/tests/browser/share.js";
 
 export { breakCalls , callsOf , expect , frameOf , mendCalls , refuseCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
@@ -39,6 +39,7 @@ export async function openFor( page , host , view = "" ) {
 // together runs with the owner and somebody else, who has never been at the host. work gets
 // their page and the context in which it is, with the size of a window if asked.
 export async function together( { owner , browser , host } , name , work , options = {} ) {
+	await forgetNames( owner );
 	const link = await invite( owner , host );
 	const context = await browser.newContext( options );
 	try {

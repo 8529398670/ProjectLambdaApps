@@ -57,6 +57,7 @@ test( "a card that is being edited is not changed under the hands of the one who
 
 test( "both change cards while one of them is offline, and nothing is lost" , async ( { owner , browser , host } ) => {
 	await trip( { owner , browser , host } , { cards: [ "Old" , "Older" ] , agreed: true } , async ( { mine , theirs , page } ) => {
+		await expect( titlesOf( mine ) ).toHaveText( [ "Old" , "Older" , "First of hers" ] );
 		await goAway( page );
 		// She is away, and changes one card and adds one. Meanwhile the owner does the same.
 		await theirs.getByRole( "button" , { name: "Done: Old" , exact: true } ).click();
