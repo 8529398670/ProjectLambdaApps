@@ -3,6 +3,9 @@
 // with its field board, and one without it is on the first board, which is the one from the
 // time when there was only one. A board that is shared has a group of its own, and the board and
 // its cards are saved under it.
+//
+// Boards of an instance that is linked with this one are here too. The first board has the same ID in
+// every instance, so that of another one is known here by its instance as well.
 
 import { dayOf , follow , isLate , showDay , timeOf } from "./reminders.js";
 
@@ -83,6 +86,19 @@ const titleOf = ( card ) => String( card.title ?? "" );
 const noteOf = ( card ) => String( card.note ?? "" );
 const orderOf = ( card ) => Number( card.order ) || 0;
 const boardOf = ( card ) => typeof card.board === "string" && card.board ? card.board : FIRST;
+// The instance of a doc, or null for the one that is open.
+const elsewhere = ( doc ) => doc.instance && doc.instance !== host.instance.short_name ? doc.instance : null;
+const instanceOf = ( id ) => boards.get( id )?.meta.instance ?? null;
+// The ID that a board has here, and the one that it has where it is, with what names that place.
+const hereId = ( id , instance ) => instance && id === FIRST ? `${instance}.${FIRST}` : id;
+const realId = ( id ) => instanceOf( id ) && id === hereId( FIRST , instanceOf( id ) ) ? FIRST : id;
+const naming = ( id ) => instanceOf( id ) ? { instance: instanceOf( id ) } : {};
+// takeCard gives what the doc of a card holds, with the board that it is on here.
+const takeCard = ( doc ) => elsewhere( doc ) ? { ...doc.data , board: hereId( boardOf( doc.data ) , elsewhere( doc ) ) } : doc.data;
+// The account of this person in each other instance.
+const accounts = new Map();
+const meIn = ( instance ) => instance ? accounts.get( instance ) : host.me.id;
+const isOwn = ( id ) => marks.has( id ) && marks.get( id ).owner === meIn( marks.get( id ).instance );
 const groupOf = ( id ) => {
 	const group = boards.get( id )?.data.group;
 	return typeof group === "string" && group ? group : null;
@@ -108,8 +124,9 @@ const sortedBoards = () => [ ...boards ].sort( ( [ a , one ] , [ b , other ] ) =
 // The board that the page opens with is the first one if it is this person's, or else the first
 // of theirs. Somebody else's first board can be shared with them, and is not theirs.
 const isMine = ( id ) => [ undefined , host.me.id ].includes( boards.get( id )?.meta.owner );
-const home = () => {
-	const all = sortedBoards().map( ( [ id ] ) => id );
+const home = () => homeHere() ?? sortedBoards()[ 0 ]?.[ 0 ] ?? null;
+const homeHere = () => {
+	const all = sortedBoards().map( ( [ id ] ) => id ).filter( ( id ) => !instanceOf( id ) );
 	return boards.has( FIRST ) && isMine( FIRST ) ? FIRST : all.find( isMine ) ?? all[ 0 ] ?? null;
 };
 const nameOfBoard = ( id ) => String( boards.get( id )?.data.name ?? "" ).trim() || host.text( "board.first_name" );
@@ -140,7 +157,7 @@ async function refresh() {
 		while ( stale && !isBusy() ) {
 			stale = false;
 			const before = changes;
-			const [ boardDocs , cardDocs ] = await Promise.all( [ readBoards() , host.docs.list( "cards" ) ] );
+			const [ boardDocs , cardDocs ] = await readAll();
 			if ( isBusy() || changes !== before ) {
 				stale = true;
 				continue;
@@ -159,14 +176,23 @@ async function refresh() {
 	}
 }
 
+// readAll reads the boards and cards of every instance, and who this person is in the others.
+async function readAll() {
+	const all = await Promise.all( [ readBoards() , host.docs.list( "cards" , { instance: "*" } ) ] );
+	const unknown = new Set( all.flat().map( elsewhere ).filter( ( instance ) => instance && !accounts.has( instance ) ) );
+	// Without a connection it is not known, and then nothing there counts as theirs.
+	await Promise.all( [ ...unknown ].map( ( instance ) => host.send( "people.me" , { instance } ).then( ( { id } ) => accounts.set( instance , id ) , () => {} ) ) );
+	return all;
+}
+
 // What a doc of a card or board says besides its data: its rights, who made it, and who
 // changed it last and when.
-const metaOf = ( doc ) => ( { can: doc.can , owner: doc.owner , by: doc.by , at: doc.changed_at , revision: doc.revision , isShared: Boolean( doc.list ) } );
+const metaOf = ( doc ) => ( { can: doc.can , owner: doc.owner , by: doc.by , at: doc.changed_at , revision: doc.revision , isShared: Boolean( doc.list ) , instance: elsewhere( doc ) } );
 
 // takeAll shows what was read. It keeps the board that is shown if that is still there.
 function takeAll( boardDocs , cardDocs ) {
-	boards = new Map( boardDocs.map( ( doc ) => [ doc.id , { data: doc.data , meta: metaOf( doc ) } ] ) );
-	cards = new Map( cardDocs.map( ( doc ) => [ doc.id , doc.data ] ) );
+	boards = new Map( boardDocs.map( ( doc ) => [ hereId( doc.id , elsewhere( doc ) ) , { data: doc.data , meta: metaOf( doc ) } ] ) );
+	cards = new Map( cardDocs.map( ( doc ) => [ doc.id , takeCard( doc ) ] ) );
 	marks = new Map( cardDocs.map( ( doc ) => [ doc.id , metaOf( doc ) ] ) );
 	// A card that is there after all, such as when only the answer was lost, is saved.
 	for ( const [ id , card ] of lost ) {
@@ -200,9 +226,9 @@ function takeAll( boardDocs , cardDocs ) {
 // placeOwn puts cards of this person that name no board on their first one. A lambda that only adds
 // cannot know which that is, and `main` can be somebody else's. It gives those cards.
 function placeOwn() {
-	if ( isHard() || ( boards.has( FIRST ) && isMine( FIRST ) ) || home() === null ) return [];
+	if ( isHard() || ( boards.has( FIRST ) && isMine( FIRST ) ) || homeHere() === null ) return [];
 	const own = [ ...cards ].filter( ( [ id , card ] ) => marks.get( id )?.owner === host.me.id && !card.board );
-	for ( const [ , card ] of own ) card.board = home();
+	for ( const [ , card ] of own ) card.board = homeHere();
 	return own.map( ( [ id ] ) => id );
 }
 
@@ -213,7 +239,7 @@ function putRight( placed ) {
 	const moves = placed.filter( ( id ) => !tried.has( `board ${id}` ) ).slice( 0 , BATCH );
 	for ( const id of moves ) tried.add( `board ${id}` );
 	if ( moves.length > 0 ) host.docs.batch( moves.map( ( id ) => ( { verb: "docs.set" , input: { collection: "cards" , id , fields: { board: cards.get( id ).board } } } ) ) ).catch( () => {} );
-	const own = [ ...cards ].filter( ( [ id ] ) => !lost.has( id ) && marks.get( id )?.owner === host.me.id );
+	const own = [ ...cards ].filter( ( [ id ] ) => !lost.has( id ) && isOwn( id ) );
 	const alone = own.filter( ( [ id , card ] ) => !marks.get( id ).isShared && !tried.has( id ) && boards.get( boardOf( card ) )?.data.shared === true );
 	for ( const group of new Set( alone.map( ( [ , card ] ) => groupOf( boardOf( card ) ) ).filter( Boolean ) ) ) {
 		const ids = alone.filter( ( [ , card ] ) => groupOf( boardOf( card ) ) === group ).map( ( [ id ] ) => id ).slice( 0 , CHUNK );
@@ -221,8 +247,8 @@ function putRight( placed ) {
 		for ( const id of ids ) tried.add( id );
 		host.docs.putInGroup( "cards" , ids , group ).catch( () => {} );
 	}
-	const orphans = own.filter( ( [ , card ] ) => !boards.has( boardOf( card ) ) && boardOf( card ) !== FIRST ).map( ( [ id ] ) => id );
-	if ( orphans.length === 0 || orphans.every( ( id ) => tried.has( id ) ) || home() === null ) return;
+	const orphans = own.filter( ( [ id , card ] ) => !marks.get( id ).instance && !boards.has( boardOf( card ) ) && boardOf( card ) !== FIRST ).map( ( [ id ] ) => id );
+	if ( orphans.length === 0 || orphans.every( ( id ) => tried.has( id ) ) || homeHere() === null ) return;
 	for ( const id of orphans ) tried.add( id );
 	told = "board.orphans";
 	message.show( host.text( "board.orphans" , { count: orphans.length } ) , { button: host.text( "board.take_orphans" ) , run: () => takeOrphans( orphans ) } );
@@ -232,7 +258,7 @@ const tried = new Set();
 
 // takeOrphans puts cards at the end of the first list of this person's own first board.
 function takeOrphans( ids ) {
-	const to = home();
+	const to = homeHere();
 	const entry = boards.get( to );
 	if ( !entry ) return;
 	const [ list ] = Object.entries( entry.data.lists ?? {} ).sort( ( [ , a ] , [ , b ] ) => ( Number( a?.order ) || 0 ) - ( Number( b?.order ) || 0 ) )[ 0 ] ?? [ "todo" ];
@@ -281,7 +307,7 @@ function missing() {
 
 // readBoards gives the docs of the boards, and makes the first one if there is none.
 async function readBoards() {
-	const docs = await host.docs.list( "boards" );
+	const docs = await host.docs.list( "boards" , { instance: "*" } );
 	if ( docs.length > 0 || isHard() ) return docs;
 	return [ await makeFirst() ];
 }
@@ -346,10 +372,12 @@ function add( list , title ) {
 function create( id , card ) {
 	lost.delete( id );
 	const data = { ...card };
-	const group = groupOf( boardOf( card ) );
+	const on = boardOf( card );
+	const group = groupOf( on );
+	if ( realId( on ) === FIRST ) delete data.board;
 	save( async () => {
 		try {
-			await host.docs.create( "cards" , data , { id , ...group && { group } } );
+			await host.docs.create( "cards" , data , { id , ...group && { group } , ...naming( on ) } );
 		} catch ( error ) {
 			// Only the answer was lost before.
 			if ( error.code !== "id_taken" ) throw error;
@@ -420,10 +448,11 @@ function renumber( list , all ) {
 // sort leaves the cards of one list of this board to the lambda, which gets only those.
 function sort( list , by ) {
 	if ( !host.isOnline ) return tell( "message.sort_needs_connection" );
-	const id = current;
+	const id = realId( current );
+	const where = naming( current );
 	save( async () => {
 		const here = id === FIRST ? { or: [ { field: "board" , op: "is" , value: FIRST } , { field: "board" , op: "is_missing" } ] } : { field: "board" , op: "is" , value: id };
-		const docs = [ { collection: "cards" , where: { and: [ { field: "list" , op: "is" , value: list } , here ] } , change: true } ];
+		const docs = [ { collection: "cards" , where: { and: [ { field: "list" , op: "is" , value: list } , here ] } , change: true , ...where } ];
 		await host.call( "lambdas/sort-list" , { list , by , board: id } , { docs } );
 		stale = true;
 	} , { failed: "message.not_sorted" } );
@@ -708,7 +737,7 @@ function setDue( due , time ) {
 	const card = cards.get( open );
 	if ( !card || !mayChange() ) return;
 	if ( due === dayOf( card ) && time === timeOf( card ) ) return;
-	change( open , { due , due_time: due === null ? null : time , due_by: due === null ? null : host.me.id } );
+	change( open , { due , due_time: due === null ? null : time , due_by: due === null ? null : meIn( instanceOf( current ) ) ?? null } );
 }
 
 // The names of cards are for the devices only, unless the person says otherwise for the board.
@@ -716,15 +745,18 @@ function setNames( isNamed ) {
 	const id = current;
 	if ( !mayChange() ) return;
 	boards.get( id ).data.names_in_reminders = isNamed;
-	save( () => host.docs.set( "boards" , id , { names_in_reminders: isNamed } ) );
+	save( () => host.docs.set( "boards" , realId( id ) , { names_in_reminders: isNamed } , naming( id ) ) );
 }
 
 // The reminders of this person: for the cards whose day they set, on boards that are there.
 const remind = follow( async () => {
 	await queue;
 	if ( !started || stale || !host.isOnline ) return null;
-	const isMine = ( id , card ) => !lost.has( id ) && boards.has( boardOf( card ) ) && ( card.due_by ?? marks.get( id )?.owner ?? host.me.id ) === host.me.id;
-	return { cards , isMine , mayName: ( card ) => boards.get( boardOf( card ) )?.data.names_in_reminders === true };
+	const isMine = ( id , card ) => {
+		const me = meIn( instanceOf( boardOf( card ) ) );
+		return !lost.has( id ) && boards.has( boardOf( card ) ) && me !== undefined && ( card.due_by ?? marks.get( id )?.owner ?? me ) === me;
+	};
+	return { cards , isMine , instances: [ ...accounts.keys() ] , instanceOf: ( card ) => instanceOf( boardOf( card ) ) , mayName: ( card ) => boards.get( boardOf( card ) )?.data.names_in_reminders === true };
 });
 
 // showWho says quietly who made the card and who changed it last, on a board that is shared.
@@ -733,7 +765,7 @@ function showWho() {
 	const mark = marks.get( open );
 	const lines = [];
 	if ( mark && groupOf( current ) !== null && !host.link ) {
-		const nameOf = ( account ) => account === host.me.id ? host.text( "who.you" ) : names.get( account );
+		const nameOf = ( account ) => account === meIn( instanceOf( current ) ) ? host.text( "who.you" ) : names.get( account );
 		const [ maker , changer ] = [ mark.owner , mark.by ].map( ( account ) => account ? nameOf( account ) : undefined );
 		if ( maker ) lines.push( host.text( "who.made" , { name: maker } ) );
 		if ( changer && mark.at ) {
@@ -858,7 +890,7 @@ async function sendTexts( id ) {
 			const { items: [ doc ] } = await host.docs.get( "cards" , [ id ] );
 			if ( !doc || !cards.has( id ) ) throw Object.assign( new Error( "The card is gone." ) , { code: "not_found" } );
 			for ( const one of Object.values( all ) ) delete one.sent;
-			Object.assign( cards.get( id ) , doc.data );
+			Object.assign( cards.get( id ) , takeCard( doc ) );
 			marks.set( id , metaOf( doc ) );
 			mergeTyped( id );
 			draw();
@@ -1044,6 +1076,8 @@ function selectBoard( id ) {
 	draw();
 }
 
+const accessOf = ( id ) => host.send( "docs.access" , { collection: "boards" , id: realId( id ) , ...naming( id ) } );
+
 // learnGroup asks who manages the board that is shown and who is in its group, if it has one.
 async function learnGroup() {
 	const id = current;
@@ -1052,7 +1086,7 @@ async function learnGroup() {
 	learnedAt = Date.now();
 	if ( group === null || isHard() ) return;
 	try {
-		const [ access , members ] = await Promise.all( [ host.docs.access( "boards" , id ) , host.groups.members( group ) ] );
+		const [ access , members ] = await Promise.all( [ accessOf( id ) , host.groups.members( group ) ] );
 		manages.set( id , access.manages === true );
 		names = new Map( members.filter( ( one ) => one.account ).map( ( one ) => [ one.account , one.name ] ) );
 	} catch {
@@ -1085,7 +1119,7 @@ function updateHead() {
 	byId( "people-button" ).hidden = !group || isHard();
 	const isDone = entry?.data.shared === true;
 	const share = byId( "share-button" );
-	share.hidden = !entry || !mayManage() || ( group !== null && isDone );
+	share.hidden = !entry || !mayManage() || instanceOf( current ) !== null || ( group !== null && isDone );
 	share.disabled = sharing !== null;
 	const text = sharing ? host.text( "share.working" , sharing ) : host.text( group ? "share.finish" : "share.share" );
 	if ( byId( "share-text" ).textContent !== text ) byId( "share-text" ).textContent = text;
@@ -1114,7 +1148,10 @@ function fillMenu() {
 		button.addEventListener( "click" , run );
 		return button;
 	};
-	const items = sortedBoards().map( ( [ id ] ) => item( id , nameOfBoard( id ) , () => switchTo( id ) , { isHere: id === current } ) );
+	// With boards of more than one instance, each says where it is.
+	const isLinked = [ ...boards.keys() ].some( instanceOf );
+	const fullName = ( id ) => isLinked ? host.text( "board.in" , { name: nameOfBoard( id ) , instance: instanceOf( id ) ?? host.instance.short_name } ) : nameOfBoard( id );
+	const items = sortedBoards().map( ( [ id ] ) => item( id , fullName( id ) , () => switchTo( id ) , { isHere: id === current } ) );
 	if ( !isHard() ) items.push( item( "new" , host.text( "board.new" ) , newBoard , { icon: "plus-lg" } ) );
 	if ( mayChange() ) items.push( item( "rename" , host.text( "board.rename" ) , renameBoard , { icon: "pencil" } ) );
 	if ( mayManage() && boards.size > 1 ) items.push( item( "delete" , host.text( "board.delete" ) , deleteBoard , { icon: "trash" } ) );
@@ -1164,7 +1201,7 @@ async function renameBoard() {
 	draw();
 	const group = groupOf( id );
 	save( async () => {
-		await host.docs.set( "boards" , id , { name } );
+		await host.docs.set( "boards" , realId( id ) , { name } , naming( id ) );
 		// The group has the name of the board, if this person may change it.
 		if ( group !== null && manages.get( id ) ) await host.groups.rename( group , name ).catch( () => {} );
 	});
@@ -1185,10 +1222,11 @@ async function deleteBoard() {
 		unwritten.delete( card );
 		lost.delete( card );
 	}
+	const [ real , where ] = [ realId( id ) , naming( id ) ];
 	boards.delete( id );
 	let isDeleted = true;
 	const write = async () => {
-		const deletes = [ ...ids.map( ( card ) => ( { collection: "cards" , id: card } ) ) , { collection: "boards" , id } ].map( ( input ) => ( { verb: "docs.delete" , input } ) );
+		const deletes = [ ...ids.map( ( card ) => ( { collection: "cards" , id: card , ...where } ) ) , { collection: "boards" , id: real , ...where } ].map( ( input ) => ( { verb: "docs.delete" , input } ) );
 		await host.group( host.text( "board.delete_step" , { name } ) , async () => {
 			for ( let at = 0; at < deletes.length; at += BATCH ) await host.docs.batch( deletes.slice( at , at + BATCH ) );
 		});
@@ -1213,14 +1251,14 @@ const made = new Map();
 async function emptyGroup( name ) {
 	const taken = new Set( [ ...boards.keys() ].map( groupOf ) );
 	const all = await host.groups.list();
-	return all.find( ( one ) => one.name === name && one.manages && one.members === 1 && !one.is_everyone && !taken.has( one.id ) )?.id ?? null;
+	return all.find( ( one ) => !elsewhere( one ) && one.name === name && one.manages && one.members === 1 && !one.is_everyone && !taken.has( one.id ) )?.id ?? null;
 }
 
 // shareBoard makes a group for the board and puts the board and then its cards into it. Each
 // step can be done again, so that pressing the button once more finishes what was cut short.
 async function shareBoard() {
 	const id = current;
-	if ( sharing !== null || !boards.has( id ) || !mayManage() ) return;
+	if ( sharing !== null || !boards.has( id ) || !mayManage() || instanceOf( id ) ) return;
 	if ( !host.isOnline ) return tell( "share.needs_connection" );
 	if ( groupOf( id ) === null && !await host.ask( host.text( "share.question" , { name: nameOfBoard( id ) } ) , { yes: host.text( "share.yes" ) , no: host.text( "share.no" ) } ) ) return;
 	sharing = { done: 0 , total: 0 };
@@ -1231,7 +1269,7 @@ async function shareBoard() {
 		let group = groupOf( id );
 		if ( group === null ) {
 			// A group that an earlier try made, if the board was put into it but its ID was lost.
-			const { members } = await host.docs.access( "boards" , id );
+			const { members } = await accessOf( id );
 			group = members.find( ( member ) => typeof member.group === "string" )?.group ?? null;
 			group ??= made.get( id ) ?? await emptyGroup( nameOfBoard( id ) );
 			if ( group === null ) group = ( await host.groups.create( nameOfBoard( id ) ) ).id;
@@ -1248,7 +1286,7 @@ async function shareBoard() {
 		}
 		await host.docs.putInGroup( "boards" , [ id ] , group );
 		const docs = await host.docs.list( "cards" , { fields: [ "board" ] } );
-		const ids = docs.filter( ( doc ) => boardOf( doc.data ) === id && !lost.has( doc.id ) ).map( ( doc ) => doc.id );
+		const ids = docs.filter( ( doc ) => !elsewhere( doc ) && boardOf( doc.data ) === id && !lost.has( doc.id ) ).map( ( doc ) => doc.id );
 		sharing.total = ids.length;
 		for ( let at = 0; at < ids.length; at += CHUNK ) {
 			updateHead();
@@ -1293,7 +1331,7 @@ async function viewLink() {
 	const opener = document.activeElement;
 	let address;
 	try {
-		( { address } = await host.links.make( { group , collections: [ "boards" , "cards" ] , view: viewOfBoard( current ) } ) );
+		( { address } = await host.links.make( { group , collections: [ "boards" , "cards" ] , view: instanceOf( current ) ? `/board/${realId( current )}` : viewOfBoard( current ) } ) );
 	} catch ( error ) {
 		if ( error.code !== "not_allowed" ) tell( "link.failed" );
 		return;
@@ -1331,7 +1369,7 @@ async function start() {
 	if ( started ) return refresh();
 	board.state = "loading";
 	try {
-		const [ boardDocs , cardDocs ] = await Promise.all( [ readBoards() , host.docs.list( "cards" ) ] );
+		const [ boardDocs , cardDocs ] = await readAll();
 		// A second start was faster.
 		if ( started ) return;
 		takeAll( boardDocs , cardDocs );

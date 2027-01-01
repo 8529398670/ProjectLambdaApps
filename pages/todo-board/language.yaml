@@ -5,6 +5,7 @@ board:
   done: Done
   first_name: Todo
   button: "Board: {name}. Change board"
+  in: "{name} ({instance})"
   new: New board
   rename: Rename board
   delete: Delete board

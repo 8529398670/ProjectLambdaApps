@@ -41,10 +41,14 @@ byId( "where" ).addEventListener( "submit" , ( event ) => {
 	event.preventDefault();
 	start();
 });
+byId( "another" ).addEventListener( "click" , () => {
+	show( "where" );
+	byId( "address" ).focus();
+});
 byId( "forget" ).addEventListener( "click" , async () => {
 	await forget();
 	show( "where" );
 	byId( "address" ).focus();
 });
-if ( await kept() ) show( "there" , "connected" );
+if ( ( await kept() ).length > 0 ) show( "there" , "connected" );
 else show( "where" );

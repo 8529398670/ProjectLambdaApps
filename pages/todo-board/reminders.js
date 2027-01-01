@@ -8,6 +8,8 @@ const MORNING = "09:00";
 // An account can have 1,000 schedules of all kinds. Later ones get theirs when the first are over.
 const MOST = 900;
 const WAIT = 400;
+// What another instance says if no lambda runs there for this page.
+const REFUSED = new Set( [ "no_instance" , "not_allowed" , "not_listed" , "not_found" , "key_expired" ] );
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
@@ -37,11 +39,11 @@ export function showDay( card ) {
 	return new Date( year , month - 1 , day , hour , minute ).toLocaleString( undefined , how );
 }
 
-// The reminders that there should be, by name. isMine says whose they are, and says what a
-// reminder can name.
-function wantedOf( cards , { isMine , mayName } ) {
+// The reminders that there should be in an instance, by name. isMine says whose they are, and says
+// what a reminder can name.
+function wantedOf( { cards , isMine , instanceOf , mayName } , instance ) {
 	const at = now();
-	const due = [ ...cards ].filter( ( [ id , card ] ) => dayOf( card ) !== null && !card.done && clockOf( card ) > at && isMine( id , card ) );
+	const due = [ ...cards ].filter( ( [ id , card ] ) => dayOf( card ) !== null && !card.done && clockOf( card ) > at && instanceOf( card ) === instance && isMine( id , card ) );
 	due.sort( ( [ , a ] , [ , b ] ) => clockOf( a ) < clockOf( b ) ? -1 : 1 );
 	return new Map( due.slice( 0 , MOST ).map( ( [ id , card ] ) => {
 		const name = mayName( card ) ? String( card.title ?? "" ).slice( 0 , 1000 ) : "";
@@ -51,13 +53,27 @@ function wantedOf( cards , { isMine , mayName } ) {
 
 const isSame = ( { input = {} , zone , paused } , wanted ) => !paused && zone === ( host.me.time_zone || "UTC" ) && [ "card" , "at" , "says" , "name" ].every( ( field ) => input[ field ] === wanted[ field ] );
 
-async function listAll() {
+async function listAll( where ) {
 	const all = [];
 	for ( let after; ; ) {
-		const { items , next } = await host.schedules.list( { prefix: PREFIX , ...after && { after } } );
+		const { items , next } = await host.schedules.list( { prefix: PREFIX , ...where , ...after && { after } } );
 		all.push( ...items );
 		if ( !next ) return all;
 		after = next;
+	}
+}
+
+// settle makes the reminders of one instance those that there should be.
+async function settle( wanted , where ) {
+	// Another device can have changed some since.
+	for ( const one of await listAll( where ) ) {
+		const input = wanted.get( one.name );
+		if ( input && isSame( one , input ) ) wanted.delete( one.name );
+		else if ( !input ) await host.schedules.delete( one.id , { ...where , undo: false } );
+	}
+	for ( const [ name , input ] of wanted ) {
+		// It is no step of its own: after an undo of the card this looks again.
+		await host.schedules.save( { ...where , name , label: input.says , lambda: "lambdas/remind" , at: input.at , zone: host.me.time_zone || "UTC" , collections: { cards: "read" } , input , undo: false } );
 	}
 }
 
@@ -80,19 +96,15 @@ export function follow( look ) {
 				isAgain = false;
 				const found = await look();
 				if ( !found || !host.isOnline ) return;
-				const wanted = wantedOf( found.cards , found );
-				const text = JSON.stringify( [ host.me.time_zone , ...wanted ] );
+				// A reminder is made where its card is.
+				const all = [ null , ...found.instances ].map( ( instance ) => [ instance , wantedOf( found , instance ) ] );
+				const text = JSON.stringify( [ host.me.time_zone , ...all.map( ( [ instance , wanted ] ) => [ instance , ...wanted ] ) ] );
 				if ( text === known ) continue;
-				// Another device can have changed some since.
-				const there = await listAll();
-				for ( const one of there ) {
-					const input = wanted.get( one.name );
-					if ( input && isSame( one , input ) ) wanted.delete( one.name );
-					else if ( !input ) await host.schedules.delete( one.id , { undo: false } );
-				}
-				for ( const [ name , input ] of wanted ) {
-					// It is no step of its own: after an undo of the card this looks again.
-					await host.schedules.save( { name , label: input.says , lambda: "lambdas/remind" , at: input.at , collections: { cards: "read" } , input , undo: false } );
+				for ( const [ instance , wanted ] of all ) {
+					try { await settle( wanted , instance ? { instance } : {} ); } catch ( error ) {
+						// An instance where the app does not open has none, and the link can have ended.
+						if ( !instance || !REFUSED.has( error.code ) ) throw error;
+					}
 				}
 				known = text;
 			} while ( isAgain );

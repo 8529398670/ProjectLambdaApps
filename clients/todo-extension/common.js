@@ -11,9 +11,14 @@ export function fillTexts() {
 }
 
 // The key stays in the storage of the extension, which no web page can read.
-export const keep = ( key ) => chrome.storage.local.set( { key } );
-export const forget = () => chrome.storage.local.remove( "key" );
-export const kept = async () => ( await chrome.storage.local.get( "key" ) ).key ?? null;
+// There is one for each instance that the person connected.
+export const kept = async () => [ ( await chrome.storage.local.get( "key" ) ).key ?? [] ].flat();
+export const keep = async ( key ) => chrome.storage.local.set( { key: [ ...await kept() , key ] } );
+// forget takes one key away, or all.
+export async function forget( gone = null ) {
+	const left = gone ? ( await kept() ).filter( ( { key } ) => key !== gone.key ) : [];
+	await ( left.length > 0 ? chrome.storage.local.set( { key: left } ) : chrome.storage.local.remove( "key" ) );
+}
 
 export const enter = ( key ) => connect( key );
 

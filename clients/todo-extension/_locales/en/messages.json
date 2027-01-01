@@ -74,6 +74,9 @@
 	"connected": {
 		"message": "Connected. Press the extension on any page to add it as a card."
 	},
+	"another": {
+		"message": "Connect another instance"
+	},
 	"disconnect": {
 		"message": "Forget this connection"
 	},
