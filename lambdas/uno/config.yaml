@@ -1,0 +1,31 @@
+description: >-
+  Plays Uno. It begins a game and makes the moves of whoever calls it, after looking at the rules, and
+  plays for the computer players right away. The docs in tables and hands say how a game stands.
+timeout: 20s
+shared: [shared/uno-rules]
+collections:
+  tables: write
+  hands: write
+# It takes back its own moves, as long as the rules let it.
+undo: lambdas/uno
+input:
+  type: object
+  properties:
+    action:
+      type: string
+      enum: [new, play, draw, keep, next, leave, check]
+      description: "new begins a game. play puts a card, draw takes one, and keep keeps the one just drawn. next deals the next round. leave gives the seat to the computer for good. check is for the host alone"
+    table: {type: string, minLength: 1, maxLength: 128, description: The ID of the table. Needed for all but new}
+    version: {type: integer, minimum: 1, description: "The version of the table that the move is for. If the table is further on, the move is refused"}
+    card: {type: string, enum: [R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, RS, RV, RD, Y0, Y1, Y2, Y3, Y4, Y5, Y6, Y7, Y8, Y9, YS, YV, YD, G0, G1, G2, G3, G4, G5, G6, G7, G8, G9, GS, GV, GD, B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, BS, BV, BD, W, F], description: "For play. R, Y, G and B are the colors. S skips, V turns around and D draws two. W is wild and F draws four"}
+    color: {type: string, enum: [R, Y, G, B], description: The color to ask for with W or F}
+    players:
+      type: array
+      description: "For new: who plays besides the caller, each the ID of an account or the word computer"
+      minItems: 1
+      maxItems: 3
+      items: {type: string, minLength: 1, maxLength: 64}
+    target: {type: integer, enum: [0, 200, 500], description: "For new: the points that win the game. 0 plays one round"}
+  required: [action]
+  additionalProperties: false
+health: {action: check}

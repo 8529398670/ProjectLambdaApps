@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Uno</title>
+		<link rel="stylesheet" href="/_host/lib/host.css">
+		<link rel="stylesheet" href="/_host/lib/pieces.css">
+		<link rel="stylesheet" href="style.css">
+		<script src="/_host/lib/host.js"></script>
+		<script src="/_host/lib/pieces.js" defer></script>
+		<script type="module" src="app.js"></script>
+	</head>
+	<body>
+		<host-message id="message"></host-message>
+
+		<main id="list" class="plain" hidden>
+			<h1 data-i18n="title"></h1>
+			<div id="list-tables" class="card" hidden></div>
+			<p id="list-empty" data-i18n="list.empty" hidden></p>
+			<button id="list-new" class="btn btn-primary" type="button" data-i18n="list.new"></button>
+		</main>
+
+		<main id="new" class="plain" hidden>
+			<h1 data-i18n="new.title"></h1>
+			<form id="new-form">
+				<host-field>
+					<label data-i18n="new.computers"></label>
+					<select id="new-computers"><option>0</option><option>1</option><option>2</option><option>3</option></select>
+				</host-field>
+				<host-field>
+					<label data-i18n="new.target"></label>
+					<select id="new-target"><option value="0" data-i18n="new.one_round"></option><option value="200"></option><option value="500"></option></select>
+				</host-field>
+				<p id="new-problem" class="text-danger" role="alert" data-i18n="new.how_many" hidden></p>
+				<div class="buttons">
+					<button id="new-start" class="btn btn-primary" type="submit" data-i18n="new.start"></button>
+					<button id="new-back" class="btn btn-outline-secondary" type="button" data-i18n="new.back"></button>
+				</div>
+			</form>
+		</main>
+
+		<main id="missing" class="plain" hidden>
+			<p data-i18n="table.missing"></p>
+			<button id="missing-back" class="btn btn-primary" type="button" data-i18n="table.back"></button>
+		</main>
+
+		<main id="table" hidden>
+			<div id="table-bar">
+				<button id="table-back" class="btn" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="table.back"></span></button>
+				<p id="table-round"></p>
+				<button id="table-leave" class="btn" type="button" data-i18n="table.leave"></button>
+			</div>
+			<div id="seats" role="group"></div>
+			<div id="middle">
+				<button id="deck" type="button"></button>
+				<div id="pile"></div>
+				<p id="color"><span id="color-shape" aria-hidden="true"></span><span id="color-name"></span><i id="way" class="bi" role="img"></i></p>
+			</div>
+			<p id="status" role="status"></p>
+			<div id="actions" class="buttons">
+				<button id="keep" class="btn btn-light" type="button" data-i18n="table.keep" hidden></button>
+				<button id="next" class="btn btn-light" type="button" data-i18n="table.next" hidden></button>
+				<button id="again" class="btn btn-light" type="button" data-i18n="table.again" hidden></button>
+			</div>
+			<div id="picker" role="group" aria-labelledby="picker-title" hidden>
+				<p id="picker-title" data-i18n="table.pick"></p>
+				<div id="picker-colors"></div>
+				<button id="picker-back" class="btn btn-light" type="button" data-i18n="table.pick_back"></button>
+			</div>
+			<p id="mine"></p>
+			<div id="hand" role="group"></div>
+			<div id="air" aria-hidden="true"></div>
+		</main>
+	</body>
+</html>

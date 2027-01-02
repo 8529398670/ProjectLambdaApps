@@ -28,6 +28,7 @@ if [ "${1:-}" = browser ]; then
 fi
 "$host/scripts/format.py" --check "$here"
 "$host/scripts/run.sh" check "$here" --run
+cargo test --quiet --locked --release --features serde --manifest-path shared/uno-rules/Cargo.toml --target-dir "$host/target/apps"
 python3 tests/sort_list.py
 python3 tests/todo_lambdas.py
 python3 tests/find_slides.py

@@ -7,5 +7,5 @@ const root = path.join( import.meta.dirname , ".." );
 export default {
 	...shared,
 	testDir: import.meta.dirname,
-	use: { ...shared.use , more: { name: "apps" , folder: root , apps: [ "todo" , "slides" ].map( ( name ) => path.join( root , `setup/${name}.yaml` ) ) , pages: [ "/todo" , "/slides" ] } },
+	use: { ...shared.use , more: { name: "apps" , folder: root , apps: [ "todo" , "slides" , "uno" ].map( ( name ) => path.join( root , `setup/${name}.yaml` ) ) , pages: [ "/todo" , "/slides" , "/uno" ] } },
 };

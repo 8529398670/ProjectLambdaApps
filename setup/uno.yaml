@@ -1,0 +1,6 @@
+name: Uno
+slug: uno
+icon: suit-diamond
+description: The card game for two to four, also against the computer
+pages:
+  /: apps/pages/uno

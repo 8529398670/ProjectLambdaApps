@@ -1,0 +1,7 @@
+collections:
+  tables: read
+  hands: read
+lambdas: [lambdas/uno]
+# The page knows the rules too, so it can say which cards fit.
+wasm: true
+guide: guide.md

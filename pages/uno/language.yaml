@@ -1,0 +1,99 @@
+title: Uno
+list:
+  new: New game
+  empty: There are no games yet.
+  your_turn: Your turn
+  round_over: Round over
+  over: Over
+  turn: "{name}’s turn"
+  row: "{names}"
+new:
+  title: New game
+  people: Who plays with you
+  computers: Computer players
+  target: The game goes to
+  points: "{points} points"
+  one_round: One round
+  start: Deal the cards
+  back: Cancel
+  how_many: Uno is for two to four players. Pick one to three others.
+table:
+  back: All games
+  leave: Leave
+  leave_question: Leave this game? The computer plays your cards from here on, and you cannot come back.
+  leave_last: Leave this game? You are the only person in it, so it is deleted.
+  leave_yes: Leave
+  leave_no: Stay
+  missing: This game is not here any more.
+  round: "Round {round}"
+  round_of: "Round {round}, to {target} points"
+  hand: Your cards
+  others: The other players
+  deck: "Draw a card, {count} left"
+  deck_short: Draw
+  pile: "On the pile: {card}"
+  color: "Play {color}"
+  forward: It goes around clockwise
+  backward: It goes around the other way
+  keep: Keep it
+  next: Next round
+  again: New game
+  pick: Which color comes next?
+  pick_back: Another card
+  offline: There is no connection. The game goes on once it is back.
+  seat: "{name}, cards: {cards}, points: {score}"
+  score: "{score} points"
+  uno: Uno!
+say:
+  your_turn: Your turn.
+  your_turn_draw: Nothing fits, so draw a card.
+  your_drawn: You drew a card that fits. Play it or keep it.
+  waiting: "{name} is next."
+  dealt: The cards are dealt.
+  played: "{name}: {card}."
+  played_color: "{name}: {card}, and {color} is next."
+  skipped: "{name} is skipped."
+  drew: "{name} drew a card."
+  drew_none: "{name} passes, as there is no card left."
+  took: "{name} takes {count} cards."
+  kept: "{name} keeps the card."
+  shuffled: The pile is the new deck.
+  won: "{name} wins the round and gets {count} points."
+  won_game: "{name} wins the game with {score} points!"
+  you: You
+  you_played: "You played {card}."
+  you_played_color: "You played {card}, and {color} is next."
+  you_skipped: You are skipped.
+  you_drew: You drew a card.
+  you_drew_none: You pass, as there is no card left.
+  you_took: "You take {count} cards."
+  you_kept: You keep the card.
+  you_won: "You win the round and get {count} points."
+  you_won_game: "You win the game with {score} points!"
+name:
+  computer: "Computer {number}"
+  somebody: Somebody
+card:
+  name: "{color} {sign}"
+  W: Wild
+  F: Wild draw four
+  S: skip
+  V: reverse
+  D: draw two
+word:
+  W: WILD
+  F: DRAW FOUR
+  S: SKIP
+  V: REVERSE
+  D: DRAW TWO
+color:
+  R: red
+  Y: yellow
+  G: green
+  B: blue
+message:
+  failed: That did not work. Try again.
+  not_started: The game could not be started. Try again.
+  not_set_up: The owner has to set up the collections of this app first. The README of its repo says how.
+  moved_on: The game was further on already.
+  not_left: You are still in the game. Try again.
