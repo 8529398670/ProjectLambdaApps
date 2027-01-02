@@ -1,0 +1,242 @@
+/* The map beside what there is to say, and above it on a phone. */
+html,
+body {
+	height: 100%;
+}
+
+#sky {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+	height: 100dvh;
+}
+
+#map-place {
+	position: relative;
+	min-height: 0;
+}
+
+#map {
+	position: absolute;
+	inset: 0;
+	background: var(--host-bar);
+}
+
+#map-hint {
+	position: absolute;
+	top: 0.75rem;
+	left: 0.75rem;
+	right: 4rem;
+	width: fit-content;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--host-border);
+	border-radius: var(--host-radius);
+	background: var(--host-surface);
+	pointer-events: none;
+}
+
+#panel {
+	display: flex;
+	flex-direction: column;
+	gap: 1.25rem;
+	min-width: 0;
+	padding: 1rem;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+#panel > * {
+	flex: none;
+}
+
+#panel :is(section, form, #follow, #place) {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 1rem;
+}
+
+#panel [hidden] {
+	display: none;
+}
+
+#form > host-field,
+#list-zones,
+#coming-list {
+	align-self: stretch;
+}
+
+#panel :is(#follow, #place) {
+	gap: 0.5rem;
+}
+
+h1 {
+	margin: 0;
+	font-size: 1.5rem;
+}
+
+h2 {
+	margin: 0;
+	font-size: 1.125rem;
+}
+
+p {
+	margin: 0;
+}
+
+.muted {
+	color: var(--host-muted);
+}
+
+#private {
+	margin-top: auto;
+	font-size: 0.875rem;
+}
+
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.btn {
+	min-height: 44px;
+}
+
+.switch {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	min-height: 44px;
+}
+
+.switch input {
+	flex: none;
+	width: 1.5rem;
+	height: 1.5rem;
+	margin: 0;
+}
+
+.row-button {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	width: 100%;
+	min-height: 44px;
+	padding: 0.75rem 1rem;
+	border: 0;
+	background: none;
+	color: inherit;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+
+.row-button + .row-button {
+	border-top: 1px solid var(--host-border);
+}
+
+.row-title {
+	font-weight: 700;
+}
+
+#coming-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+#coming-list:empty {
+	display: none;
+}
+
+#coming-list li,
+.aircraft {
+	display: flex;
+	flex-direction: column;
+}
+
+/* What the map library draws, in the colors of the host. */
+#map canvas:focus-visible {
+	outline-offset: -3px;
+}
+
+.maplibregl-popup-content {
+	border-radius: var(--host-radius);
+	background: var(--host-surface);
+	color: var(--host-text);
+}
+
+.maplibregl-popup-tip {
+	display: none;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-group {
+	background: var(--host-surface);
+}
+
+.maplibregl-ctrl-group button {
+	width: 44px;
+	height: 44px;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib {
+	background-color: var(--host-surface);
+	color: var(--host-text);
+}
+
+.maplibregl-ctrl-attrib a {
+	color: var(--host-link);
+	text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+	.maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+		min-width: 44px;
+		min-height: 44px;
+		border-radius: 22px;
+	}
+
+	.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+		width: 44px;
+		height: 44px;
+		background-position: center;
+		background-repeat: no-repeat;
+	}
+
+	.maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-inner {
+		padding: 0.5rem 3rem 0.5rem 0.5rem;
+	}
+}
+
+[data-bs-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon,
+[data-bs-theme="dark"] .maplibregl-ctrl-attrib-button {
+	filter: invert(1);
+}
+
+@media (max-width: 50rem) and (min-height: 30rem) {
+	#sky {
+		grid-template-rows: 45dvh auto;
+		grid-template-columns: minmax(0, 1fr);
+		height: auto;
+		min-height: 100dvh;
+	}
+
+	/* It stays in sight while the form goes by below it. */
+	#map-place {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+	}
+
+	#panel {
+		overflow-y: visible;
+	}
+}
+
+@media (max-width: 50rem) and (max-height: 30rem) {
+	#sky {
+		grid-template-columns: minmax(0, 1fr) minmax(16rem, 1fr);
+	}
+}

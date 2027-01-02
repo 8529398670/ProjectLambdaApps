@@ -1,0 +1,7 @@
+name: Sky
+slug: sky
+icon: airplane
+description: Says when an aircraft is about to fly over one of your places
+pages:
+  /: apps/pages/sky
+lambdas: [apps/lambdas/watch-sky]

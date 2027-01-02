@@ -128,7 +128,7 @@ async function begin( button , players , target ) {
 		await go( `/table/${table}` , { replace: true } );
 	} catch ( error ) {
 		// The first is from a collection that people can write, and the second from one that hides nothing.
-		const isMissing = error.code === "bad_input" && /seen_by|can_send/.test( `${error.field} ${error.message}` );
+		const isMissing = error.code === "bad_input" && [ "seen_by" , "can_send" ].includes( error.details?.field );
 		message.show( host.text( isMissing ? "message.not_set_up" : "message.not_started" ) );
 	} finally {
 		button.disabled = false;

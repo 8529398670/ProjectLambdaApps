@@ -1,0 +1,9 @@
+collections:
+  zones: read
+  aircraft: read
+lambdas: [lambdas/sky-zones]
+# The map. It wants no key, and a page of the host never says where it is.
+allowed_hosts: [tiles.openfreemap.org]
+browser: [location, follow_location, keep_awake]
+shared: [shared/places]
+guide: guide.md

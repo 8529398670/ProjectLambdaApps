@@ -1,0 +1,9 @@
+description: >-
+  Watches the aircraft around everybody's zones all day, and tells people before one flies over a zone
+  of theirs. An admin switches it on.
+run: always
+collections:
+  zones: write
+  aircraft: write
+allowed_hosts: [opendata.adsb.fi]
+shared: [shared/places]

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Sky</title>
+		<link rel="stylesheet" href="/_host/lib/host.css">
+		<link rel="stylesheet" href="/_host/lib/pieces.css">
+		<link rel="stylesheet" href="vendor/maplibre-gl.css">
+		<link rel="stylesheet" href="style.css">
+		<script src="/_host/lib/host.js"></script>
+		<script src="/_host/lib/pieces.js" defer></script>
+		<script src="vendor/maplibre-gl-csp.js" defer></script>
+		<script type="module" src="app.js"></script>
+	</head>
+	<body>
+		<host-message id="message"></host-message>
+		<main id="sky">
+			<div id="map-place">
+				<div id="map"></div>
+				<p id="map-hint" data-i18n="form.tap" hidden></p>
+			</div>
+			<div id="panel">
+				<p id="problem" class="alert alert-warning" role="status" hidden></p>
+
+				<section id="list" hidden>
+					<h1 data-i18n="title"></h1>
+					<div id="follow" hidden>
+						<p id="follow-text" data-i18n="follow.about"></p>
+						<button id="follow-button" class="btn btn-primary" type="button"></button>
+					</div>
+					<div id="list-zones" class="card" hidden></div>
+					<p id="list-empty" class="muted" data-i18n="list.empty" hidden></p>
+					<p id="list-viewer" class="muted" data-i18n="list.viewer" hidden></p>
+					<button id="list-new" class="btn btn-primary" type="button" data-i18n="list.new"></button>
+				</section>
+
+				<section id="missing" hidden>
+					<p data-i18n="form.missing"></p>
+					<button id="missing-back" class="btn btn-primary" type="button" data-i18n="form.back"></button>
+				</section>
+
+				<form id="form" novalidate hidden>
+					<h1 id="form-title"></h1>
+					<host-field id="name-field">
+						<label data-i18n="form.name"></label>
+						<input id="name" type="text" maxlength="100" autocomplete="off">
+					</host-field>
+					<label class="switch"><input id="follows" class="form-check-input" type="checkbox"><span data-i18n="form.follows"></span></label>
+					<p id="follows-help" class="muted" data-i18n="form.follows_help" hidden></p>
+					<div id="place">
+						<p id="place-text"></p>
+						<div class="buttons">
+							<button id="place-here" class="btn btn-outline-secondary" type="button" data-i18n="form.here"></button>
+							<button id="place-middle" class="btn btn-outline-secondary" type="button" data-i18n="form.middle"></button>
+						</div>
+					</div>
+					<host-field>
+						<label data-i18n="form.radius"></label>
+						<select id="radius"></select>
+					</host-field>
+					<host-field>
+						<label data-i18n="form.minutes"></label>
+						<select id="minutes"></select>
+					</host-field>
+					<host-field>
+						<label data-i18n="form.below"></label>
+						<select id="below"></select>
+					</host-field>
+					<label class="switch"><input id="is-on" class="form-check-input" type="checkbox"><span data-i18n="form.is_on"></span></label>
+					<div class="buttons">
+						<button id="save" class="btn btn-primary" type="submit" data-i18n="form.save"></button>
+						<button id="cancel" class="btn btn-outline-secondary" type="button" data-i18n="form.back"></button>
+						<button id="delete" class="btn btn-outline-danger" type="button" data-i18n="form.delete"></button>
+					</div>
+				</form>
+
+				<section id="coming" hidden>
+					<h2 data-i18n="coming.title"></h2>
+					<ul id="coming-list"></ul>
+					<p id="coming-none" class="muted" data-i18n="coming.none"></p>
+				</section>
+				<p id="private" class="muted" data-i18n="about.private"></p>
+			</div>
+		</main>
+	</body>
+</html>

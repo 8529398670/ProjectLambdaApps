@@ -1,0 +1,25 @@
+description: >-
+  Saves and deletes the zones of whoever calls it, which are circles that aircraft are watched for. It
+  can also say that the person has the map open, and where they are, for zones that go with them.
+timeout: 20s
+collections:
+  zones: write
+  aircraft: write
+# It takes back what it did itself.
+undo: lambdas/sky-zones
+input:
+  type: object
+  properties:
+    action: {type: string, enum: [save, delete, look, check], description: "save makes a zone, or changes the one in zone. delete deletes it. look is for the page: it has the aircraft shown for the next minute. check is for the host alone"}
+    zone: {type: string, minLength: 1, maxLength: 128, description: "The ID of a zone, to change or delete it"}
+    name: {type: string, minLength: 1, maxLength: 100, description: "For save: what the zone is called, such as Home"}
+    follows: {type: boolean, description: "For save: whether the zone goes with the person while they have the page open. It has no place of its own then"}
+    lat: {type: number, minimum: -85, maximum: 85, description: "For save: the latitude of the middle. For look: that of the person"}
+    lon: {type: number, minimum: -180, maximum: 180, description: "For save: the longitude of the middle. For look: that of the person"}
+    radius: {type: number, minimum: 200, maximum: 50000, description: "For save: from the middle to the edge, in meters. 2000 if it is missing"}
+    minutes: {type: number, minimum: 1, maximum: 10, description: "For save: how many minutes ahead to tell the person. 3 if it is missing"}
+    below: {type: integer, minimum: 0, maximum: 60000, description: "For save: only aircraft below this height count, in feet above the sea. 0, which is usual, is any height"}
+    is_on: {type: boolean, description: "For save: whether the zone is watched. true if it is missing"}
+  required: [action]
+  additionalProperties: false
+health: {action: check}

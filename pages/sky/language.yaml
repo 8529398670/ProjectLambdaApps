@@ -1,0 +1,70 @@
+title: Sky
+list:
+  new: New zone
+  empty: Put a zone around a place, and you are told a few minutes before an aircraft flies over it.
+  viewer: You can only look at things here, so you cannot have zones.
+  off: "Off"
+  with_you: Goes with you
+  state: "{radius}, {minutes} ahead"
+  state_below: "{radius}, {minutes} ahead, below {feet} ft"
+follow:
+  about: Some of your zones go with you. That works while this page is open.
+  start: Go with me
+  stop: Stop going with me
+form:
+  new: New zone
+  name: Name
+  no_name: Give it a name.
+  follows: It goes with me
+  follows_help: It is around you while this page is open and goes with you, and nowhere otherwise.
+  tap: Tap the map to put the zone there
+  no_place: Tap the map, or use one of these.
+  place: "The middle is at {lat}, {lon}. Tap the map to move it."
+  here: Where I am
+  middle: The middle of the map
+  radius: From the middle to the edge
+  minutes: Tell me ahead by
+  below: Aircraft that count
+  any: At any height
+  feet: "Below {feet} ft ({meters} m)"
+  is_on: Tell me about aircraft over this zone
+  save: Save
+  back: Cancel
+  delete: Delete
+  missing: This zone is not here any more.
+coming:
+  title: Coming over your zones
+  none: Nothing in the next minutes.
+  row: "{zone}, {time}"
+  now: now
+unit:
+  km: "{km} km ({miles} mi)"
+  minute: 1 minute
+  minutes: "{count} minutes"
+aircraft:
+  feet: "{feet} ft"
+  knots: "{knots} kt"
+map:
+  title: Map of the sky
+  zoom_in: Zoom in
+  zoom_out: Zoom out
+  credit: Show the sources of the map
+  aircraft: Aircraft from
+about:
+  private: Nobody else here sees your zones. The host can read them, because it watches the sky for you.
+message:
+  not_watched: Nobody watches the sky now. An admin switches on watch-sky, on the screen Jobs and schedules of the host.
+  service_away: adsb.fi, which knows where aircraft are, does not answer right now. You may not be told of some.
+  not_set_up: The owner has to set up the collections of this app first. The README says how.
+  not_saved: It was not saved. Try again.
+  not_deleted: It was not deleted. Try again.
+  too_many: You have as many zones as one person can have. Delete one first.
+  no_location: The browser did not say where you are.
+  lost: The browser lost where you are. Your zones that go with you wait for it.
+  no_map: The map could not be drawn. Your zones work without it.
+shortcuts:
+  new: New zone
+  zoom_in: Zoom in
+  zoom_out: Zoom out
+  all: Show all zones
+  follow: Go with me, or stop
